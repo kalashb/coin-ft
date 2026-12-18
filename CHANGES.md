@@ -1,0 +1,77 @@
+# Changes in this fork
+
+What this fork adds to the original CoinFT repo, and what each piece does.
+Most of it is for using **one CoinFT connected directly through a KitProg**
+(USB-UART bridge, 1 Mbaud, packets `0x02 + 24 bytes + 0x03`), with no Teensy
+and no reference sensor.
+
+## Getting started
+
+| File | What it does |
+|---|---|
+| `requirements.txt` | pip dependencies, as an alternative to the conda environment files. |
+| `run.sh` | Runs any script with the repo's `.venv` Python and serial-port (`dialout`) access, with nothing to activate first. Example: `./run.sh visualization/coinft_scale.py` |
+
+Setup: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
+
+## New scripts (`visualization/`)
+
+Every script lists its options and usage at the top of the file. Most take
+`--port` (by default the KitProg is found automatically). Several also have
+`--fake`, which makes up data so you can check the window without hardware.
+
+### Checking the hardware
+
+| Script | What it does |
+|---|---|
+| `coinft_link_check.py` | Prints good packets, junk bytes and OK / GARBLED / SILENT once a second. Keeps running so you can wiggle wires and find a bad connection. |
+| `coinft_axis_check.py` | Guided "does the sensor respond?" test: zeros, then prompts a press or push for each axis and reports which raw channels moved above their noise. `--free` gives a live view only. |
+| `run_original_visualizer.py` | Runs the repo's `visualize_coinfts.py` on a KitProg. It swaps in only the port settings and the packet reader, and leaves the model, zeroing and plots alone. |
+
+### Live views
+
+| Script | What it does |
+|---|---|
+| `coinft_surface.py` | Live 3D surface of the 12 raw channels, like the lab's MATLAB "Live View". No calibration needed. `--mount bare` or `finger`. `--map` finds which channel sits where by having you press at known spots. |
+| `coinft_arrows.py` | Live 3D arrows for force, shear and twist on a model of the coin. Press `r` to record to CSV and `z` to re-zero. With the default CFT24 model the arrows show direction only (the window says UNCALIBRATED). |
+| `coinft_demo.py` | Fingertip demo: how hard, where and which way. `--collect` calibrates it with known weights only, and `--fit` refits from saved data. |
+
+### Measuring and calibrating
+
+| Script | What it does |
+|---|---|
+| `coinft_scale.py` | Uses the coin as a scale. `--collect` records known weights and fits a weight model for this sensor from its raw channels. `--fit` refits without hardware. |
+| `coinft_quick_factor.py` | Quick check: one known weight, 5 placements, about 2 minutes. Gives a single push-down factor per unit so units can be compared. Works over a KitProg or the Teensy. |
+| `coinft_repeat_test.py` | Repeatability test: place and remove the same weight N times. Draws one candlestick per placement, showing creep while loaded and scatter between placements. |
+| `coinft_grid_session.py` | Guided presses with a known weight at each grid point, repeated. Saves after every press, so a session can be stopped and resumed. `--analyze` makes the figures. |
+
+Every measurement is **empty → load → empty**, and the load is compared with
+the average of the two empty readings, so slow drift cancels out.
+
+## New data files (`hardware_configs/`)
+
+| File | What it is |
+|---|---|
+| `CoinFT_grid_points.json` | The press grid used by `coinft_grid_session.py`: points in mm from the centre of the disc, with +x and +y toward the `x` and `y` marked on the sensor. |
+| `CFT24_scale_data.json` | Weight placements recorded by `coinft_scale.py --collect` (raw channel changes for each known weight). |
+| `CFT24_scale_raw.json` | The weight model fitted from that data (linear in the 12 raw channels). This is what `coinft_scale.py` and `coinft_repeat_test.py` use by default. |
+| `CFT24_scale.json` | Older one-weight correction factor on the generic model's Fz (`--quick-cal`). Used only if `CFT24_scale_raw.json` is missing. |
+| `finger_finger_data.json` | Calibration placements from `coinft_demo.py --collect` for the finger setup. |
+| `finger_finger_data_old_tilt_format.json` | One placement saved by an earlier version of `coinft_demo.py`. Kept for reference; the current code doesn't use it. |
+
+**Note:** the files named `CFT24_*` came from **our** coin. The generic
+`CFT24` model in the original repo was made for the lab's own CFT24 unit, so
+its force and torque values are only approximate on ours.
+
+Recordings and session results go to `data/`, which git ignores.
+
+## Changes to the original files
+
+These only add operator prompts. Readings and calculations are unchanged.
+
+| File | Change |
+|---|---|
+| `visualization/visualize_coinfts.py` | Prints **HANDS OFF** while zeroing and **APPLY LOAD NOW** when it's done. |
+| `visualization/visualize_coinft_with_reference_sensor.py` | Same prompts, plus a plot title that is red while zeroing and turns green when you can load. The 1500-sample zero count is now a named constant. |
+| `calibration/coinft_data_collection.py` | Prompts for each stage: hands off, apply load (with a countdown), stop. It now waits until the zero samples have arrived before asking for load, and warns if too few arrived. |
+| `.gitignore` | Also ignores `*.html` (local notes). |

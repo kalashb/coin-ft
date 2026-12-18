@@ -1,3 +1,5 @@
+> **This fork** adds tools for running a single CoinFT through a KitProg. See [CHANGES.md](CHANGES.md) for every new file and what it does.
+
 ### 🛠 Installation & Setup
 
 We provide Conda environment files to ensure all dependencies are installed with the correct versions.
