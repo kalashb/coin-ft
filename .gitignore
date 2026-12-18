@@ -15,3 +15,5 @@ __pycache__/
 env/
 .vscode/
 .DS_Store
+# Local notes for Claude sessions, not part of the project
+*.html
