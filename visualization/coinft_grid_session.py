@@ -6,6 +6,11 @@ Description: Guided, systematic press session on the CoinFT grid: a known weight
              Grid: hardware_configs/CoinFT_grid_points.json (mm, origin = centre of the disc,
              +x toward the 'x' written on the pressing face, +y toward the 'y').
 
+Tweezers mode (leave out --grams): you press with tweezers at an unknown force instead. After Enter
+the window says PRESS (hold it while it measures, ~3 s), then RELEASE. Since the force is unknown, each
+press is scaled to its own size: the figures show each channel's SHARE of the response at each point,
+and repeats are compared by how well their patterns match, not by how big they were.
+
 Each press is   empty -> weight on -> empty   and the load reading is compared with the average of
 the empty readings either side, which cancels slow drift. The "empty" after one press is the
 "empty" before the next, so a press is just two Enters.
@@ -22,6 +27,7 @@ and continued later with the same --session name: finished presses are skipped.
 Usage:
   ./run.sh visualization/coinft_grid_session.py --grams 100 --session coinA_100g
   ./run.sh visualization/coinft_grid_session.py --grams 100 --session coinA_100g --points safe
+  ./run.sh visualization/coinft_grid_session.py --session coinA_tweezers                # tweezers, unknown force
   ./run.sh visualization/coinft_grid_session.py --analyze coinA_100g        # figures only, no hardware
   ./run.sh visualization/coinft_grid_session.py --grams 100 --session test --fake
 """
@@ -51,6 +57,7 @@ COARSE = ['i+0_j+0',
 SETTLE_S = 1.0          # wait after placing / removing before measuring
 EMPTY_S = 2.0           # how long the empty reading is averaged
 LOAD_S = 3.0            # how long the loaded reading is averaged
+GET_ON_S = 1.5          # tweezers mode: time to get the tweezers onto the point after Enter
 NUM_CH = 12
 
 
@@ -185,11 +192,21 @@ class Guide:
                 self.current = pid
                 tag = f"[{k}/{len(self.todo)}] point {pid} (x {p['x_mm']:+.1f}, y {p['y_mm']:+.1f} mm), press {rep}"
                 self.color = 'green'
-                self.ask(f"{tag}\nPlace the {g:g} g probe on the point, let go.")
-                time.sleep(SETTLE_S)
-                load, load_noise = window_mean(s, time.time(), LOAD_S)
-                self.color = 'red'
-                self.ask("Remove the weight, hands off.")
+                if g is None:
+                    self.ask(f"{tag}\nTweezers ready over the point. Press Enter, then PRESS and HOLD.")
+                    self.status = f"PRESS {pid} and HOLD"
+                    print("  PRESS and HOLD ...", flush=True)
+                    time.sleep(GET_ON_S)
+                    load, load_noise = window_mean(s, time.time(), LOAD_S)
+                    self.color = 'red'
+                    self.status = "RELEASE - hands off"
+                    print("  RELEASE, hands off.", flush=True)
+                else:
+                    self.ask(f"{tag}\nPlace the {g:g} g probe on the point, let go.")
+                    time.sleep(SETTLE_S)
+                    load, load_noise = window_mean(s, time.time(), LOAD_S)
+                    self.color = 'red'
+                    self.ask("Remove the weight, hands off.")
                 time.sleep(SETTLE_S)
                 z_next, _ = window_mean(s, time.time(), EMPTY_S)
                 change = load - (z_prev + z_next) / 2
@@ -202,11 +219,18 @@ class Guide:
                 save_session(self.sess)
                 total = change.sum()
                 same = [sum(r['change']) for r in self.sess['presses'] if r['id'] == pid]
-                spread = (f"   repeats so far: {', '.join(f'{v:.0f}' for v in same)}"
-                          + (f"  (spread {np.ptp(same) / max(abs(np.mean(same)), 1e-9) * 100:.0f}%)"
-                             if len(same) > 1 else ""))
+                if g is None:
+                    V = [np.array(r['change']) for r in self.sess['presses'] if r['id'] == pid]
+                    spread = (f"   pattern match with earlier repeats: {pattern_match(V) * 100:.0f}%"
+                              if len(V) > 1 else "")
+                else:
+                    spread = (f"   repeats so far: {', '.join(f'{v:.0f}' for v in same)}"
+                              + (f"  (spread {np.ptp(same) / max(abs(np.mean(same)), 1e-9) * 100:.0f}%)"
+                                 if len(same) > 1 else ""))
                 self.last = f"{pid} #{rep}: total change {total:.0f} counts, drift {drift:.1f}"
                 print(f"  saved: total change {total:.0f} counts, drift between empties {drift:.1f}{spread}")
+                if np.abs(change).sum() < 20 * np.median(load_noise) + 1:
+                    print("  !! hardly any change - did the press land? You can redo it later.")
                 if drift > 0.2 * abs(total) and abs(total) > 0:
                     print("  !! the empty readings before and after differ a lot - something moved or drifted;"
                           " this press may be off. You can redo it later.")
@@ -222,6 +246,19 @@ class Guide:
         finally:
             self.current = None
             self.done = True
+
+
+def shares(change):
+    """Each channel's share of the response: change / sum of |change| (so press strength drops out)."""
+    c = np.asarray(change, float)
+    return c / max(np.abs(c).sum(), 1e-9)
+
+
+def pattern_match(vectors):
+    """Mean cosine similarity between all pairs of repeats: 100% = same pattern, any strength."""
+    U = [v / max(np.linalg.norm(v), 1e-9) for v in vectors]
+    sims = [float(U[a] @ U[b]) for a in range(len(U)) for b in range(a + 1, len(U))]
+    return float(np.mean(sims)) if sims else float('nan')
 
 
 def live_window(sensor, guide, grid, grid_pts, ids, sess):
@@ -289,12 +326,32 @@ def analyze(name, show=True):
     P = sess['presses']
     ids = list(dict.fromkeys(r['id'] for r in P))
     xy = np.array([[next(r for r in P if r['id'] == i)[k] for k in ('x_mm', 'y_mm')] for i in ids])
-    C = np.array([np.mean([r['change'] for r in P if r['id'] == i], axis=0) for i in ids])   # (points, 12)
+    tweezers = sess['grams'] is None
+    if tweezers:     # unknown force: average each channel's share, so strong and light presses count alike
+        C = np.array([np.mean([shares(r['change']) for r in P if r['id'] == i], axis=0) for i in ids])
+        match = np.array([pattern_match([np.array(r['change']) for r in P if r['id'] == i]) for i in ids])
+    else:
+        C = np.array([np.mean([r['change'] for r in P if r['id'] == i], axis=0) for i in ids])   # (points, 12)
     tot = [[sum(r['change']) for r in P if r['id'] == i] for i in ids]
     tmean = np.array([np.mean(t) for t in tot])
     tspread = np.array([np.ptp(t) / max(abs(np.mean(t)), 1e-9) * 100 if len(t) > 1 else np.nan for t in tot])
 
-    print(f"\nSession {name}: {len(P)} presses, {len(ids)} points, {sess['grams']:g} g")
+    if tweezers:
+        print(f"\nSession {name}: {len(P)} presses, {len(ids)} points, tweezers (force unknown)")
+        print(f" {'point':10} {'x mm':>6} {'y mm':>6} {'pattern match':>14}  strongest channels (share)")
+        for i, (x, y), m, c in zip(ids, xy, match, C):
+            top = np.argsort(-np.abs(c))[:3]
+            mm = '' if np.isnan(m) else f'{m * 100:.0f}%'
+            print(f" {i:10} {x:+6.1f} {y:+6.1f} {mm:>14}  "
+                  + ', '.join(f'ch{t + 1} {c[t] * 100:+.0f}%' for t in top))
+        print("Pattern match = how alike the repeats at a point are, whatever the press strength (100% = identical).")
+    else:
+        _print_weight_table(name, sess, ids, xy, tmean, tspread)
+    _figure(name, sess, R, xy, C, tmean, tspread, match if tweezers else None, show)
+
+
+def _print_weight_table(name, sess, ids, xy, tmean, tspread):
+    print(f"\nSession {name}: {len(sess['presses'])} presses, {len(ids)} points, {sess['grams']:g} g")
     print(f" {'point':10} {'x mm':>6} {'y mm':>6} {'total change':>13} {'repeat spread':>14}")
     for i, (x, y), m, s_ in zip(ids, xy, tmean, tspread):
         print(f" {i:10} {x:+6.1f} {y:+6.1f} {m:13.0f} {'' if np.isnan(s_) else f'{s_:12.0f}%':>14}")
@@ -303,18 +360,29 @@ def analyze(name, show=True):
           f"(ratio max/min {tmean.max() / max(tmean.min(), 1e-9):.2f}). "
           f"-> {sess['grams'] / c:.4f} g per count at the centre")
 
+
+def _figure(name, sess, R, xy, C, tmean, tspread, match, show):
+    tweezers = match is not None
     a = np.linspace(0, 2 * np.pi, 200)
     fig = plt.figure(figsize=(16, 9))
-    fig.suptitle(f"{name}: {sess['grams']:g} g at each point, mean of repeats (pressing face, mm)", fontsize=13)
+    fig.suptitle(f"{name}: " + ("tweezer presses, force unknown - each channel's share of the response"
+                                 if tweezers else f"{sess['grams']:g} g at each point")
+                 + ", mean of repeats (pressing face, mm)", fontsize=13)
     gs = fig.add_gridspec(3, 6)
     ax = fig.add_subplot(gs[:2, :2])
-    sc = ax.scatter(xy[:, 0], xy[:, 1], c=tmean, s=260, cmap='viridis', edgecolor='k')
-    for (x, y), s_ in zip(xy, tspread):
-        if not np.isnan(s_):
-            ax.text(x, y - 1.6, f'±{s_ / 2:.0f}%', ha='center', fontsize=8)
+    if tweezers:
+        sc = ax.scatter(xy[:, 0], xy[:, 1], c=match * 100, s=260, cmap='RdYlGn', vmin=50, vmax=100, edgecolor='k')
+        ax.set_title('Pattern match between repeats\n(100% = same pattern, any strength)')
+        fig.colorbar(sc, ax=ax, shrink=0.8, label='%')
+    else:
+        sc = ax.scatter(xy[:, 0], xy[:, 1], c=tmean, s=260, cmap='viridis', edgecolor='k')
+        for (x, y), s_ in zip(xy, tspread):
+            if not np.isnan(s_):
+                ax.text(x, y - 1.6, f'±{s_ / 2:.0f}%', ha='center', fontsize=8)
+        ax.set_title('Total change (sum of 12 channels)\nlabel = half the spread of repeats')
+        fig.colorbar(sc, ax=ax, shrink=0.8, label='counts')
     ax.plot(R * np.cos(a), R * np.sin(a), 'k-', lw=1)
-    ax.set_aspect('equal'); ax.set_title('Total change (sum of 12 channels)\nlabel = half the spread of repeats')
-    fig.colorbar(sc, ax=ax, shrink=0.8, label='counts')
+    ax.set_aspect('equal')
     lim = np.abs(C).max()
     for ch in range(NUM_CH):
         r_, c_ = divmod(ch, 4)
@@ -328,10 +396,18 @@ def analyze(name, show=True):
         axc.set_aspect('equal'); axc.set_xticks([]); axc.set_yticks([])
         axc.set_title(f'ch{ch + 1} (+ = centre of response)', fontsize=9)
     axr = fig.add_subplot(gs[2, :2])
-    r = np.hypot(*xy.T)
-    axr.scatter(r, tmean, color='#0b4f8a')
-    axr.set_xlabel('distance from centre (mm)'); axr.set_ylabel('total change'); axr.grid(alpha=0.3)
-    axr.set_title('Does the same weight read the same everywhere?')
+    if tweezers:     # how much each channel leads, point by point
+        im = axr.imshow(C.T * 100, aspect='auto', cmap='coolwarm', vmin=-lim * 100, vmax=lim * 100)
+        axr.set_yticks(range(NUM_CH)); axr.set_yticklabels([f'ch{c + 1}' for c in range(NUM_CH)], fontsize=7)
+        axr.set_xticks(range(len(xy))); axr.set_xticklabels([f'{x:+.0f},{y:+.0f}' for x, y in xy],
+                                                            rotation=60, fontsize=7)
+        axr.set_title('Share of response per channel (%), by point (x,y mm)')
+        fig.colorbar(im, ax=axr, shrink=0.9)
+    else:
+        r = np.hypot(*xy.T)
+        axr.scatter(r, tmean, color='#0b4f8a')
+        axr.set_xlabel('distance from centre (mm)'); axr.set_ylabel('total change'); axr.grid(alpha=0.3)
+        axr.set_title('Does the same weight read the same everywhere?')
     fig.tight_layout()
     out = os.path.join(SESSION_DIR, f'{name}.png')
     fig.savefig(out, dpi=110)
@@ -344,7 +420,7 @@ def analyze(name, show=True):
 def main():
     ap = argparse.ArgumentParser(description="Guided grid press session on the CoinFT.")
     ap.add_argument('--session', help="Name for this session's file, e.g. coinA_100g (reuse it to continue)")
-    ap.add_argument('--grams', type=float, help="The probe + weight, in grams")
+    ap.add_argument('--grams', type=float, help="The probe + weight, in grams. Leave out for tweezer presses (force unknown)")
     ap.add_argument('--points', default='coarse', help="coarse (13, default), safe (41), all (54) or a list of ids")
     ap.add_argument('--repeats', type=int, default=3, help="Presses per point (default 3)")
     ap.add_argument('--port', default=None, help="Serial port (default: auto-detect the KitProg)")
@@ -355,15 +431,16 @@ def main():
     if args.analyze:
         analyze(args.analyze)
         return
-    if not args.session or not args.grams:
-        ap.error("--session and --grams are needed for a session (or use --analyze NAME)")
+    if not args.session:
+        ap.error("--session is needed for a session (or use --analyze NAME)")
 
     grid, grid_pts = load_grid(GRID_FILE)
     ids = choose_points(args.points, grid_pts)
     sess = load_session(args.session)
     if sess:
         if sess['grams'] != args.grams:
-            sys.exit(f"Session '{args.session}' was recorded with {sess['grams']:g} g, not {args.grams:g} g. "
+            how = lambda g: 'tweezers' if g is None else f'{g:g} g'
+            sys.exit(f"Session '{args.session}' was recorded with {how(sess['grams'])}, not {how(args.grams)}. "
                      f"Use another --session name.")
         print(f"Continuing session '{args.session}' ({len(sess['presses'])} presses already saved).")
         sess['repeats'] = max(sess['repeats'], args.repeats)
@@ -378,8 +455,9 @@ def main():
         print("Nothing left to do in this session.")
         analyze(args.session)
         return
-    print(f"{len(todo)} presses to do: {len(ids)} points x {args.repeats} repeats, {args.grams:g} g. "
-          f"About {len(todo) * 12 / 60:.0f} min.\nAnswer the prompts HERE in the terminal; the window shows "
+    what = 'tweezers, force unknown' if args.grams is None else f'{args.grams:g} g'
+    print(f"{len(todo)} presses to do: {len(ids)} points x {args.repeats} repeats, {what}. "
+          f"About {len(todo) * (9 if args.grams is None else 12) / 60:.0f} min.\nAnswer the prompts HERE in the terminal; the window shows "
           f"where to press. Ctrl+C stops (progress is saved).")
 
     sensor = FakeSensor() if args.fake else open_sensor(args.port or find_port(), auto_port=args.port is None)

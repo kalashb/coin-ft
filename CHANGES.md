@@ -43,7 +43,8 @@ Every script lists its options and usage at the top of the file. Most take
 | `coinft_scale.py` | Uses the coin as a scale. `--collect` records known weights and fits a weight model for this sensor from its raw channels. `--fit` refits without hardware. |
 | `coinft_quick_factor.py` | Quick check: one known weight, 5 placements, about 2 minutes. Gives a single push-down factor per unit so units can be compared. Works over a KitProg or the Teensy. |
 | `coinft_repeat_test.py` | Repeatability test: place and remove the same weight N times. Draws one candlestick per placement, showing creep while loaded and scatter between placements. |
-| `coinft_grid_session.py` | Guided presses with a known weight at each grid point, repeated. Saves after every press, so a session can be stopped and resumed. `--analyze` makes the figures. |
+| `coinft_grid_session.py` | Guided presses at each grid point, repeated: with a known weight (`--grams`), or with tweezers at an unknown force (leave out `--grams`; each press is then compared by its pattern, not its size). Saves after every press, so a session can be stopped and resumed. `--analyze` makes the figures. |
+| `coinft_grid_html.py` | Turns a saved grid session into an interactive HTML page: a big coin with a 12-channel bar chart per repeat at every pressed point, channels that move together coloured as groups, plus one map per channel. Output: `data/grid_sessions/<session>.html`. |
 
 Every measurement is **empty → load → empty**, and the load is compared with
 the average of the two empty readings, so slow drift cancels out.
