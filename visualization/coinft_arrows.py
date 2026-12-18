@@ -256,6 +256,8 @@ def mode_live(args):
     info = None if args.fake else linear_info(args.model)
     if args.force_range is None:     # relative units: an average press is 1.0, so 2.5 fills the arrow
         args.force_range = 2.5 if info and not info.get('force_is_newtons') else 10.0
+    if args.torque_range is None:    # relative: an average press 10 mm off centre = 0.01 u·m
+        args.torque_range = 0.01 if info and not info.get('force_is_newtons') else 0.03
     fr, tr = args.force_range, args.torque_range
     if args.fake:
         sensor = FakeSensor(fr, tr)
@@ -292,7 +294,7 @@ def mode_live(args):
     fig.text(0.02, 0.91, calib, color='#c1121f' if warn else '#4a5160', fontsize=10)
     funit = 'N' if not info or info.get('force_is_newtons') else 'u'
     units = UNITS if funit == 'N' else ['u', 'u', 'u', 'u·m', 'u·m', 'u·m']
-    fig.text(0.02, 0.10, f"Full-length arrow = {fr:g} {funit}\nFull arc (300°) = {tr:g} N·m\n"
+    fig.text(0.02, 0.10, f"Full-length arrow = {fr:g} {funit}\nFull arc (300°) = {tr:g} {units[3]}\n"
                          "Arrows show the force applied to the coin\nr = record, z = re-zero, q = quit",
              fontsize=9, color='#4a5160', va='bottom')
     readout = [fig.text(0.02, 0.80 - 0.065 * i, "", fontsize=15, family='monospace',
@@ -390,8 +392,8 @@ def main():
                     help=f"Calibration model prefix in hardware_configs/ (default {DEFAULT_SENSOR}, not ours)")
     ap.add_argument('--force-range', type=float, default=None,
                     help="Force drawn as a full-length arrow (default 10 N; 2.5 for a relative-size model)")
-    ap.add_argument('--torque-range', type=float, default=0.03,
-                    help="Torque (N m) drawn as a full arc; small so a gentle twist reaches half")
+    ap.add_argument('--torque-range', type=float, default=None,
+                    help="Torque drawn as a full arc (default 0.03 N m; 0.01 for a relative-size model)")
     ap.add_argument('--press-point', action='store_true',
                     help="Start the total and shear arrows where the coin is pressed (needs a real calibration)")
     ap.add_argument('--label', default='run',
