@@ -45,7 +45,7 @@ Every script lists its options and usage at the top of the file. Most take
 | `coinft_repeat_test.py` | Repeatability test: place and remove the same weight N times. Draws one candlestick per placement, showing creep while loaded and scatter between placements. |
 | `coinft_grid_session.py` | Guided presses at each grid point, repeated: with a known weight (`--grams`), or with tweezers at an unknown force (leave out `--grams`; each press is then compared by its pattern, not its size). Saves after every press, so a session can be stopped and resumed. `--analyze` makes the figures. |
 | `coinft_grid_fit.py` | Fits a coin's own model from grid sessions: the push and where it lands (Fz, Mx, My), using the channel groups. Tests each point with a model that never saw it, and compares with the generic CFT24 model. Twist (Mz) is added from a twist session (`--twist-session`). Shear stays uncalibrated. Force is relative unless a known-weight session is given (`--scale-session`). Writes `hardware_configs/<name>_linear.json`, which `coinft_arrows.py --model <name>` loads. |
-| `coinft_grid_html.py` | Turns a saved grid session into an interactive HTML page: a big coin with a 12-channel bar chart per repeat at every pressed point, channels that move together coloured as groups, plus one map per channel. Output: `data/grid_sessions/<session>.html`. |
+| `coinft_grid_html.py` | Turns a saved grid session into an interactive HTML page: a big coin with a 12-channel bar chart per repeat at every pressed point, channels that move together coloured as groups, plus one map per channel. With `--twist-session` it also shows the held-out tests of the coin's own fit and the twist test. Output: `data/grid_sessions/<session>.html`. |
 
 Every measurement is **empty → load → empty**, and the load is compared with
 the average of the two empty readings, so slow drift cancels out.
@@ -86,4 +86,4 @@ Open these in a browser; they need no internet.
 | File | What it is |
 |---|---|
 | `docs/arrow_view_plan.html` | The plan for `coinft_arrows.py`. |
-| `docs/coinA_tweezers_grid.html` | Results of a 13-point tweezer session (3 presses each) on coin A, made by `coinft_grid_html.py`. The 12 channels move in 4 groups of 3, and the +x side responds least. |
+| `docs/coinA_tweezers_grid.html` | Coin A results, made by `coinft_grid_html.py coinA_tweezers --twist-session coinA_twist`: the 13-point tweezer session (3 presses each), the press-point test of coin A's own fit (0.74 mm median on unseen points vs 16.7 mm for CFT24), and the twist test (10/10 directions right). |
