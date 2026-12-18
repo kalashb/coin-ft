@@ -34,7 +34,7 @@ Usage:
   ./run.sh visualization/coinft_arrows.py
   ./run.sh visualization/coinft_arrows.py --fake                 # no hardware, made-up loads
   ./run.sh visualization/coinft_arrows.py --force-range 5 --torque-range 0.05
-  ./run.sh visualization/coinft_arrows.py --model coinA --press-point
+  ./run.sh visualization/coinft_arrows.py --model coinA --press-point   # coin A's own fit (coinft_grid_fit.py)
   ./run.sh visualization/coinft_arrows.py --label shear_x
 """
 
@@ -243,7 +243,19 @@ def draw_coin(ax):
     ax.text(0, COIN_R * 1.08, 0, '+Y', fontsize=10)
 
 
+def linear_info(model):
+    """The description saved by coinft_grid_fit.py, or None for an ONNX model."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'hardware_configs', f'{model}_linear.json')
+    if not os.path.exists(path):
+        return None
+    import json
+    return json.load(open(path))
+
+
 def mode_live(args):
+    info = None if args.fake else linear_info(args.model)
+    if args.force_range is None:     # relative units: an average press is 1.0, so 2.5 fills the arrow
+        args.force_range = 2.5 if info and not info.get('force_is_newtons') else 10.0
     fr, tr = args.force_range, args.torque_range
     if args.fake:
         sensor = FakeSensor(fr, tr)
@@ -256,6 +268,14 @@ def mode_live(args):
         warn = args.model == DEFAULT_SENSOR
         calib = (f"UNCALIBRATED - generic {DEFAULT_SENSOR} model, not this coin's: direction and rough size only"
                  if warn else f"model: {args.model}")
+        if info:
+            e = info.get('test_press_point_error_mm', {})
+            calib = (f"{args.model}: this coin's own fit. Push and press point calibrated "
+                     f"(press point within ~{e.get('median', '?')} mm on test presses).\n"
+                     f"NOT calibrated, shown as 0: {', '.join(info.get('not_calibrated', []))}. "
+                     + ("" if info.get('force_is_newtons') else
+                        "Force size is RELATIVE (1.0 = an average tweezer press), not newtons."))
+            warn = not info.get('force_is_newtons')
     print("Ready. In the window: z = re-zero (hands off first), q = quit.", flush=True)
 
     fig = plt.figure(figsize=(12, 8))
@@ -270,7 +290,9 @@ def mode_live(args):
     draw_coin(ax)
     fig.suptitle("CoinFT live forces and twists", fontsize=15, x=0.02, ha='left')
     fig.text(0.02, 0.91, calib, color='#c1121f' if warn else '#4a5160', fontsize=10)
-    fig.text(0.02, 0.10, f"Full-length arrow = {fr:g} N\nFull arc (300°) = {tr:g} N·m\n"
+    funit = 'N' if not info or info.get('force_is_newtons') else 'u'
+    units = UNITS if funit == 'N' else ['u', 'u', 'u', 'u·m', 'u·m', 'u·m']
+    fig.text(0.02, 0.10, f"Full-length arrow = {fr:g} {funit}\nFull arc (300°) = {tr:g} N·m\n"
                          "Arrows show the force applied to the coin\nr = record, z = re-zero, q = quit",
              fontsize=9, color='#4a5160', va='bottom')
     readout = [fig.text(0.02, 0.80 - 0.065 * i, "", fontsize=15, family='monospace',
@@ -283,7 +305,8 @@ def mode_live(args):
     drawn = []
     rec = Recorder(sensor, args.label, {
         'model': 'FAKE' if args.fake else args.model,
-        'note': 'Fx..Mz come from the model above; with CFT24 they are NOT this coin\'s calibration',
+        'note': ('Fx..Mz come from the model above; with CFT24 they are NOT this coin\'s calibration' if not info
+                 else f"own fit; not calibrated (0): {', '.join(info.get('not_calibrated', []))}; force unit: {info.get('force_unit')}"),
         'started': time.strftime('%Y-%m-%d %H:%M:%S')})
 
     def on_key(event):
@@ -333,13 +356,13 @@ def mode_live(args):
                 continue
             drawn.append(ax.plot(*pts.T, color=COLORS['M'], lw=3.5)[0])
             arrow(end - 0.2 * tan, 0.2 * tan, COLORS['M'], 3.5, head=0.9)
-        for t, n, u, v in zip(readout, NAMES, UNITS, ft):
+        for t, n, u, v in zip(readout, NAMES, units, ft):
             t.set_text(f"{n} {v:+8.3f} {u}")
         sh = np.hypot(*ft[:2])
         # The direction of a tiny shear is just noise or offset, so it is only shown for a real push
         where = f"at {np.degrees(np.arctan2(ft[1], ft[0])):+5.0f}° from +X" if sh >= MIN_SHEAR_FOR_ANGLE else ""
-        shear_txt.set_text(f"shear {sh:7.3f} N  {where}")
-        total_txt.set_text(f"total {np.linalg.norm(ft[:3]):7.3f} N")
+        shear_txt.set_text(f"shear {sh:7.3f} {funit}  {where}")
+        total_txt.set_text(f"total {np.linalg.norm(ft[:3]):7.3f} {funit}")
         if args.press_point:
             point_txt.set_text("press point: centre (too light to tell)" if p is None else
                                f"press point: x {p[0] * COIN_RADIUS_M * 1000:+.1f} mm, "
@@ -365,7 +388,8 @@ def main():
     ap.add_argument('--port', default=None, help="Serial port (default: auto-detect the KitProg)")
     ap.add_argument('--model', default=DEFAULT_SENSOR,
                     help=f"Calibration model prefix in hardware_configs/ (default {DEFAULT_SENSOR}, not ours)")
-    ap.add_argument('--force-range', type=float, default=10.0, help="Force (N) drawn as a full-length arrow")
+    ap.add_argument('--force-range', type=float, default=None,
+                    help="Force drawn as a full-length arrow (default 10 N; 2.5 for a relative-size model)")
     ap.add_argument('--torque-range', type=float, default=0.03,
                     help="Torque (N m) drawn as a full arc; small so a gentle twist reaches half")
     ap.add_argument('--press-point', action='store_true',

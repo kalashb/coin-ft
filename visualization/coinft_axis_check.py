@@ -108,6 +108,10 @@ def open_coinft(port):
 
 
 def load_model(sensor):
+    linear_path = os.path.join(CONFIG_DIR, f'{sensor}_linear.json')
+    if os.path.exists(linear_path):         # this coin's own fit (coinft_grid_fit.py)
+        W = np.array(json.load(open(linear_path))['W'], dtype=np.float32)
+        return (lambda raw_zeroed: W @ np.asarray(raw_zeroed, dtype=np.float32)), linear_path
     model_path = os.path.join(CONFIG_DIR, f'{sensor}_MLP.onnx')
     norm_path  = os.path.join(CONFIG_DIR, f'{sensor}_norm.json')
     session = ort.InferenceSession(model_path)
