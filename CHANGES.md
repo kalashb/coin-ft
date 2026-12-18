@@ -66,7 +66,7 @@ the average of the two empty readings, so slow drift cancels out.
 `CFT24` model in the original repo was made for the lab's own CFT24 unit, so
 its force and torque values are only approximate on ours.
 
-Recordings and session results go to `data/`, which git ignores.
+Recordings and figures go to `data/`, which git ignores, except the grid and twist session files in `data/grid_sessions/*.json` (`coinA_tweezers.json`, `coinA_twist.json`). Those are kept so models and pages can be rebuilt anywhere.
 
 ## Changes to the original files
 

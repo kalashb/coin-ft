@@ -19,3 +19,8 @@ env/
 *.html
 !docs/arrow_view_plan.html
 !docs/coinA_tweezers_grid.html
+
+# Grid and twist session data (small; needed to refit models or rebuild the pages)
+!data/grid_sessions/
+data/grid_sessions/*
+!data/grid_sessions/*.json
