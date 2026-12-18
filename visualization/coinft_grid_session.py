@@ -11,6 +11,14 @@ the window says PRESS (hold it while it measures, ~3 s), then RELEASE. Since the
 press is scaled to its own size: the figures show each channel's SHARE of the response at each point,
 and repeats are compared by how well their patterns match, not by how big they were.
 
+Twist mode (--twist): instead of grid points, you twist the top of the coin about its centre (like
+opening an Oreo), counter-clockwise and clockwise looking down at the pressing face, alternating.
+Same hold-and-release flow; it teaches the twist (Mz) pattern. Its own session; --analyze prints a summary.
+
+Redo on the spot: if a press drifts (the empty readings before and after differ by more than 30 counts
+or 20% of the press) or hardly registers, it asks right away whether to redo it - Enter redoes just
+that press, k keeps it. Nothing else has to be repeated.
+
 Each press is   empty -> weight on -> empty   and the load reading is compared with the average of
 the empty readings either side, which cancels slow drift. The "empty" after one press is the
 "empty" before the next, so a press is just two Enters.
@@ -28,6 +36,7 @@ Usage:
   ./run.sh visualization/coinft_grid_session.py --grams 100 --session coinA_100g
   ./run.sh visualization/coinft_grid_session.py --grams 100 --session coinA_100g --points safe
   ./run.sh visualization/coinft_grid_session.py --session coinA_tweezers                # tweezers, unknown force
+  ./run.sh visualization/coinft_grid_session.py --session coinA_twist --twist --repeats 5     # twists
   ./run.sh visualization/coinft_grid_session.py --analyze coinA_100g        # figures only, no hardware
   ./run.sh visualization/coinft_grid_session.py --grams 100 --session test --fake
 """
@@ -59,6 +68,9 @@ EMPTY_S = 2.0           # how long the empty reading is averaged
 LOAD_S = 3.0            # how long the loaded reading is averaged
 GET_ON_S = 1.5          # tweezers mode: time to get the tweezers onto the point after Enter
 NUM_CH = 12
+MAX_DRIFT = 30.0        # counts: a press drifting more than this (or 20% of the press) is offered a redo
+TWISTS = {'twist_ccw': {'x_mm': 0.0, 'y_mm': 0.0, 'dir': +1, 'say': 'COUNTER-CLOCKWISE'},
+          'twist_cw': {'x_mm': 0.0, 'y_mm': 0.0, 'dir': -1, 'say': 'CLOCKWISE'}}
 
 
 # =========================
@@ -144,6 +156,7 @@ class FakeSensor:
         self.connected = True
         self.running = True
         self.load_at = None
+        self.twist = 0          # +1 / -1: a made-up twist pattern
         self.noise_std = np.full(NUM_CH, 2.0)
         self.port = 'FAKE'
         threading.Thread(target=self._loop, daemon=True).start()
@@ -153,6 +166,8 @@ class FakeSensor:
         t0 = time.time()
         while self.running:
             d = rng.normal(0, 2, NUM_CH) + 0.5 * (time.time() - t0)      # noise + slow drift
+            if self.twist:
+                d = d + self.twist * 120 * np.sin(2 * np.arctan2(self.pos[:, 1], self.pos[:, 0]) + 0.5)
             if self.load_at is not None:
                 d2 = ((self.pos - self.load_at) ** 2).sum(axis=1)
                 d = d + 30 + 200 * np.exp(-d2 / 40)
@@ -190,31 +205,62 @@ class Guide:
             for k, (pid, rep) in enumerate(self.todo, 1):
                 p = self.grid_pts[pid]
                 self.current = pid
-                tag = f"[{k}/{len(self.todo)}] point {pid} (x {p['x_mm']:+.1f}, y {p['y_mm']:+.1f} mm), press {rep}"
-                self.color = 'green'
-                if g is None:
-                    self.ask(f"{tag}\nTweezers ready over the point. Press Enter, then PRESS and HOLD.")
-                    self.status = f"PRESS {pid} and HOLD"
-                    print("  PRESS and HOLD ...", flush=True)
-                    time.sleep(GET_ON_S)
-                    load, load_noise = window_mean(s, time.time(), LOAD_S)
-                    self.color = 'red'
-                    self.status = "RELEASE - hands off"
-                    print("  RELEASE, hands off.", flush=True)
-                else:
-                    self.ask(f"{tag}\nPlace the {g:g} g probe on the point, let go.")
+                twist = pid in TWISTS
+                tag = (f"[{k}/{len(self.todo)}] TWIST {TWISTS[pid]['say']}, twist {rep}" if twist else
+                       f"[{k}/{len(self.todo)}] point {pid} (x {p['x_mm']:+.1f}, y {p['y_mm']:+.1f} mm), press {rep}")
+                tries = 0
+                while True:
+                    tries += 1
+                    self.color = 'green'
+                    if twist:
+                        self.ask(f"{tag}\nFingers on the top of the coin. Press Enter, then TWIST "
+                                 f"{TWISTS[pid]['say']} (looking down at the pressing face) and HOLD.")
+                        self.status = f"TWIST {TWISTS[pid]['say']} and HOLD"
+                    elif g is None:
+                        self.ask(f"{tag}\nTweezers ready over the point. Press Enter, then PRESS and HOLD.")
+                        self.status = f"PRESS {pid} and HOLD"
+                    if twist or g is None:
+                        print(f"  {self.status} ...", flush=True)
+                        time.sleep(GET_ON_S)
+                        load, load_noise = window_mean(s, time.time(), LOAD_S)
+                        self.color = 'red'
+                        self.status = "RELEASE - hands off"
+                        print("  RELEASE, hands off.", flush=True)
+                    else:
+                        self.ask(f"{tag}\nPlace the {g:g} g probe on the point, let go.")
+                        time.sleep(SETTLE_S)
+                        load, load_noise = window_mean(s, time.time(), LOAD_S)
+                        self.color = 'red'
+                        self.ask("Remove the weight, hands off.")
                     time.sleep(SETTLE_S)
-                    load, load_noise = window_mean(s, time.time(), LOAD_S)
+                    z_next, _ = window_mean(s, time.time(), EMPTY_S)
+                    change = load - (z_prev + z_next) / 2
+                    drift = float(np.abs(z_next - z_prev).mean())
+                    z_prev = z_next                     # this empty is the next press's "before"
+                    size = float(np.abs(change).sum())
+                    problems = []
+                    if size < 20 * np.median(load_noise) + 1:
+                        problems.append("hardly any change - did it land?")
+                    if drift > MAX_DRIFT or drift > 0.2 * size:
+                        problems.append(f"the empty readings before and after differ by {drift:.0f} counts (drift)")
+                    if not problems:
+                        break
+                    print("  !! " + "; ".join(problems))
+                    self.status = "Drifted - Enter = redo this one, k = keep it"
                     self.color = 'red'
-                    self.ask("Remove the weight, hands off.")
-                time.sleep(SETTLE_S)
-                z_next, _ = window_mean(s, time.time(), EMPTY_S)
-                change = load - (z_prev + z_next) / 2
-                drift = float(np.abs(z_next - z_prev).mean())
+                    ans = (self.ask("Redo this one now? Enter = redo (hands off first), k + Enter = keep it anyway")
+                           or '').strip().lower()
+                    if ans == 'k':
+                        break
+                    print("  Redoing - hands off for a moment.", flush=True)
+                    time.sleep(SETTLE_S)
+                    z_prev, _ = window_mean(s, time.time(), EMPTY_S)
                 rec = {'id': pid, 'repeat': rep, 'x_mm': p['x_mm'], 'y_mm': p['y_mm'],
                        'change': np.round(change, 2).tolist(),
                        'load_noise': np.round(load_noise, 2).tolist(),
-                       'drift': round(drift, 2), 'time': time.strftime('%Y-%m-%d %H:%M:%S')}
+                       'drift': round(drift, 2), 'tries': tries, 'time': time.strftime('%Y-%m-%d %H:%M:%S')}
+                if twist:
+                    rec.update(kind='twist', dir=TWISTS[pid]['dir'])
                 self.sess['presses'].append(rec)
                 save_session(self.sess)
                 total = change.sum()
@@ -227,14 +273,8 @@ class Guide:
                     spread = (f"   repeats so far: {', '.join(f'{v:.0f}' for v in same)}"
                               + (f"  (spread {np.ptp(same) / max(abs(np.mean(same)), 1e-9) * 100:.0f}%)"
                                  if len(same) > 1 else ""))
-                self.last = f"{pid} #{rep}: total change {total:.0f} counts, drift {drift:.1f}"
-                print(f"  saved: total change {total:.0f} counts, drift between empties {drift:.1f}{spread}")
-                if np.abs(change).sum() < 20 * np.median(load_noise) + 1:
-                    print("  !! hardly any change - did the press land? You can redo it later.")
-                if drift > 0.2 * abs(total) and abs(total) > 0:
-                    print("  !! the empty readings before and after differ a lot - something moved or drifted;"
-                          " this press may be off. You can redo it later.")
-                z_prev = z_next
+                self.last = f"{pid} #{rep}: size {size:.0f} counts, drift {drift:.1f}"
+                print(f"  saved: size {size:.0f} counts (sum of |changes|), drift {drift:.1f}{spread}")
             self.status = "Done - close the window to see the figures."
             self.color = 'blue'
             print(f"\nAll presses done. Saved in {os.path.relpath(session_path(self.sess['session']))}")
@@ -270,14 +310,16 @@ def live_window(sensor, guide, grid, grid_pts, ids, sess):
     ax_map.plot(R * np.cos(a), R * np.sin(a), color='#4a5160')
     allp = np.array([[p['x_mm'], p['y_mm']] for p in grid_pts.values()])
     ax_map.scatter(allp[:, 0], allp[:, 1], s=8, color='#9aa3ad')
-    sel = np.array([[grid_pts[i]['x_mm'], grid_pts[i]['y_mm']] for i in ids])
+    sel = np.array([[grid_pts[i]['x_mm'], grid_pts[i]['y_mm']] for i in ids if i not in TWISTS] or [[np.nan, np.nan]])
+    ids_drawn = [i for i in ids if i not in TWISTS]
     todo_sc = ax_map.scatter(sel[:, 0], sel[:, 1], s=60, facecolor='white', edgecolor='k', zorder=3)
     target, = ax_map.plot([], [], 'o', ms=22, mfc='none', mec='#c1121f', mew=3, zorder=4)
     ax_map.annotate('', xy=(R * 0.45, 0), xytext=(0, 0), arrowprops=dict(arrowstyle='->', color='purple'))
     ax_map.annotate('', xy=(0, R * 0.45), xytext=(0, 0), arrowprops=dict(arrowstyle='->', color='purple'))
     ax_map.text(R * 0.47, -0.8, '+x', color='purple'); ax_map.text(0.3, R * 0.47, '+y', color='purple')
     ax_map.set_aspect('equal'); ax_map.set_xlim(-R - 1, R + 1); ax_map.set_ylim(-R - 1, R + 1)
-    ax_map.set_title("Pressing face. Red ring = next point; filled = presses done")
+    ax_map.set_title("Pressing face. Twist about the centre (ring)" if ids[0] in TWISTS else
+                     "Pressing face. Red ring = next point; filled = presses done")
     bars = ax_bar.bar(range(1, NUM_CH + 1), np.zeros(NUM_CH), color='#0b4f8a')
     ax_bar.set_xticks(range(1, NUM_CH + 1)); ax_bar.set_xlabel('channel')
     ax_bar.set_ylabel('change from start (counts)'); ax_bar.set_title('Live raw channel change')
@@ -290,8 +332,9 @@ def live_window(sensor, guide, grid, grid_pts, ids, sess):
     def update(_):
         n_done = {i: sum(1 for r in sess['presses'] if r['id'] == i) for i in ids}
         reps = sess['repeats']
-        todo_sc.set_facecolor([(0.11, 0.48, 0.23, min(1.0, 0.25 + 0.75 * n_done[i] / reps)) if n_done[i]
-                               else (1, 1, 1, 1) for i in ids])
+        if ids_drawn:
+            todo_sc.set_facecolor([(0.11, 0.48, 0.23, min(1.0, 0.25 + 0.75 * n_done[i] / reps)) if n_done[i]
+                                   else (1, 1, 1, 1) for i in ids_drawn])
         if guide.current:
             p = grid_pts[guide.current]
             target.set_data([p['x_mm']], [p['y_mm']])
@@ -317,10 +360,33 @@ def live_window(sensor, guide, grid, grid_pts, ids, sess):
 # =========================
 # Figures from a saved session
 # =========================
+def analyze_twist(name, sess):
+    P = sess['presses']
+    print(f"\nTwist session {name}: {len(P)} twists")
+    means = {}
+    for pid, t in TWISTS.items():
+        V = [np.array(r['change']) for r in P if r['id'] == pid]
+        if not V:
+            continue
+        means[pid] = np.mean([v / max(np.abs(v).sum(), 1e-9) for v in V], axis=0)
+        sizes = [np.abs(v).sum() for v in V]
+        print(f" {t['say']:18} {len(V)} twists, size {min(sizes):.0f}..{max(sizes):.0f} counts, "
+              f"pattern match {pattern_match(V) * 100:.0f}%")
+        print("   share per channel: " + ' '.join(f"ch{c + 1} {v * 100:+.0f}%" for c, v in enumerate(means[pid])))
+    if len(means) == 2:
+        a, b = means['twist_ccw'], means['twist_cw']
+        cos = float(a @ b / max(np.linalg.norm(a) * np.linalg.norm(b), 1e-9))
+        print(f"Mirror check: the two directions' patterns correlate {cos * 100:+.0f}% "
+              f"(-100% = exact opposites, the ideal for a clean twist; near +100% = both look like a press)")
+
+
+
 def analyze(name, show=True):
     sess = load_session(name)
     if not sess or not sess['presses']:
         sys.exit(f"No presses saved for session '{name}'.")
+    if sess.get('kind') == 'twist':
+        return analyze_twist(name, sess)
     grid, _ = load_grid(GRID_FILE)
     R = grid['disc_radius_mm']
     P = sess['presses']
@@ -425,6 +491,7 @@ def main():
     ap.add_argument('--repeats', type=int, default=3, help="Presses per point (default 3)")
     ap.add_argument('--port', default=None, help="Serial port (default: auto-detect the KitProg)")
     ap.add_argument('--analyze', metavar='SESSION', help="Only make the figures for a saved session")
+    ap.add_argument('--twist', action='store_true', help="Twist session: counter-clockwise / clockwise, alternating")
     ap.add_argument('--fake', action='store_true', help="No hardware (for testing the flow)")
     args = ap.parse_args()
 
@@ -433,9 +500,15 @@ def main():
         return
     if not args.session:
         ap.error("--session is needed for a session (or use --analyze NAME)")
+    if args.twist and args.grams:
+        ap.error("--twist does not take --grams")
 
     grid, grid_pts = load_grid(GRID_FILE)
-    ids = choose_points(args.points, grid_pts)
+    if args.twist:
+        grid_pts.update(TWISTS)
+        ids = list(TWISTS)
+    else:
+        ids = choose_points(args.points, grid_pts)
     sess = load_session(args.session)
     if sess:
         if sess['grams'] != args.grams:
@@ -443,11 +516,17 @@ def main():
             sys.exit(f"Session '{args.session}' was recorded with {how(sess['grams'])}, not {how(args.grams)}. "
                      f"Use another --session name.")
         print(f"Continuing session '{args.session}' ({len(sess['presses'])} presses already saved).")
+        if (sess.get('kind') == 'twist') != args.twist:
+            sys.exit(f"Session '{args.session}' is a {'twist' if sess.get('kind') == 'twist' else 'press'} session. "
+                     f"Use another --session name.")
         sess['repeats'] = max(sess['repeats'], args.repeats)
     else:
         sess = {'session': args.session, 'grams': args.grams, 'repeats': args.repeats,
                 'grid_file': os.path.basename(GRID_FILE), 'frame': grid['frame'],
                 'started': time.strftime('%Y-%m-%d %H:%M:%S'), 'presses': []}
+        if args.twist:
+            sess['kind'] = 'twist'
+            sess['grams'] = None
     done = {(r['id'], r['repeat']) for r in sess['presses']}
     # Go round all points once, then again, so each repeat is a fresh placement
     todo = [(i, k) for k in range(1, args.repeats + 1) for i in ids if (i, k) not in done]
@@ -455,7 +534,8 @@ def main():
         print("Nothing left to do in this session.")
         analyze(args.session)
         return
-    what = 'tweezers, force unknown' if args.grams is None else f'{args.grams:g} g'
+    what = ('twists, alternating directions' if args.twist else
+            'tweezers, force unknown' if args.grams is None else f'{args.grams:g} g')
     print(f"{len(todo)} presses to do: {len(ids)} points x {args.repeats} repeats, {what}. "
           f"About {len(todo) * (9 if args.grams is None else 12) / 60:.0f} min.\nAnswer the prompts HERE in the terminal; the window shows "
           f"where to press. Ctrl+C stops (progress is saved).")
