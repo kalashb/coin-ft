@@ -44,7 +44,7 @@ Every script lists its options and usage at the top of the file. Most take
 | `coinft_quick_factor.py` | Quick check: one known weight, 5 placements, about 2 minutes. Gives a single push-down factor per unit so units can be compared. Works over a KitProg or the Teensy. |
 | `coinft_repeat_test.py` | Repeatability test: place and remove the same weight N times. Draws one candlestick per placement, showing creep while loaded and scatter between placements. |
 | `coinft_grid_session.py` | Guided presses at each grid point, repeated: with a known weight (`--grams`), or with tweezers at an unknown force (leave out `--grams`; each press is then compared by its pattern, not its size). Saves after every press, so a session can be stopped and resumed. `--analyze` makes the figures. |
-| `coinft_grid_fit.py` | Fits a coin's own model from grid sessions: the push and where it lands (Fz, Mx, My), using the channel groups. Tests each point with a model that never saw it, and compares with the generic CFT24 model. Shear and twist stay uncalibrated. Force is relative unless a known-weight session is given (`--scale-session`). Writes `hardware_configs/<name>_linear.json`, which `coinft_arrows.py --model <name>` loads. |
+| `coinft_grid_fit.py` | Fits a coin's own model from grid sessions: the push and where it lands (Fz, Mx, My), using the channel groups. Tests each point with a model that never saw it, and compares with the generic CFT24 model. Twist (Mz) is added from a twist session (`--twist-session`). Shear stays uncalibrated. Force is relative unless a known-weight session is given (`--scale-session`). Writes `hardware_configs/<name>_linear.json`, which `coinft_arrows.py --model <name>` loads. |
 | `coinft_grid_html.py` | Turns a saved grid session into an interactive HTML page: a big coin with a 12-channel bar chart per repeat at every pressed point, channels that move together coloured as groups, plus one map per channel. Output: `data/grid_sessions/<session>.html`. |
 
 Every measurement is **empty → load → empty**, and the load is compared with
@@ -58,7 +58,7 @@ the average of the two empty readings, so slow drift cancels out.
 | `CFT24_scale_data.json` | Weight placements recorded by `coinft_scale.py --collect` (raw channel changes for each known weight). |
 | `CFT24_scale_raw.json` | The weight model fitted from that data (linear in the 12 raw channels). This is what `coinft_scale.py` and `coinft_repeat_test.py` use by default. |
 | `CFT24_scale.json` | Older one-weight correction factor on the generic model's Fz (`--quick-cal`). Used only if `CFT24_scale_raw.json` is missing. |
-| `coinA_linear.json` | Coin A's own model from `coinft_grid_fit.py` (tweezer session): press point within 0.7 mm median on held-out points (generic CFT24: 17 mm). Force size relative; shear and twist not calibrated. |
+| `coinA_linear.json` | Coin A's own model from `coinft_grid_fit.py` (tweezer session): press point within 0.7 mm median on held-out points (generic CFT24: 17 mm). Twist (Mz) added from a 10-twist session: 10/10 held-out twists read the right direction, and presses read as almost no twist. Force and twist sizes are relative; shear is not calibrated. |
 | `finger_finger_data.json` | Calibration placements from `coinft_demo.py --collect` for the finger setup. |
 | `finger_finger_data_old_tilt_format.json` | One placement saved by an earlier version of `coinft_demo.py`. Kept for reference; the current code doesn't use it. |
 

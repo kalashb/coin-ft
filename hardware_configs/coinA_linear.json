@@ -73,30 +73,37 @@
    -1.42504e-05
   ],
   [
-   0.0,
-   0.0,
-   0.0,
-   0.0,
-   0.0,
-   0.0,
-   0.0,
-   0.0,
-   0.0,
-   0.0,
-   0.0,
-   0.0
+   0.0033902304,
+   -0.006334539,
+   0.0022528642,
+   -0.0047649732,
+   -0.0043653151,
+   0.0045160656,
+   0.001237133,
+   -0.0026190212,
+   -0.0012048749,
+   0.0028556379,
+   0.0012629141,
+   0.0016597728
   ]
  ],
  "calibrated": [
   "Fz",
   "Mx",
-  "My"
+  "My",
+  "Mz"
  ],
  "not_calibrated": [
   "Fx",
-  "Fy",
-  "Mz"
+  "Fy"
  ],
+ "mz_unit": "relative (1.0 = an average twist of the twist session)",
+ "twist_session": "coinA_twist",
+ "test_twist": {
+  "twists_right_direction": "10/10",
+  "press_reads_as_twist_median": 0.035,
+  "press_reads_as_twist_max": 0.1
+ },
  "force_unit": "relative (1.0 = an average press of the session)",
  "force_is_newtons": false,
  "groups": [
@@ -128,5 +135,5 @@
  "presses_used": 29,
  "max_drift": 30.0,
  "lambda": 0.1,
- "made": "2026-12-17 19:23:01"
+ "made": "2026-12-17 19:43:36"
 }

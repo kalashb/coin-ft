@@ -272,7 +272,8 @@ def mode_live(args):
                  if warn else f"model: {args.model}")
         if info:
             e = info.get('test_press_point_error_mm', {})
-            calib = (f"{args.model}: this coin's own fit. Push and press point calibrated "
+            calib = (f"{args.model}: this coin's own fit. Push and press point"
+                     + (" and twist" if info.get('mz_unit') else "") + " calibrated "
                      f"(press point within ~{e.get('median', '?')} mm on test presses).\n"
                      f"NOT calibrated, shown as 0: {', '.join(info.get('not_calibrated', []))}. "
                      + ("" if info.get('force_is_newtons') else
@@ -294,7 +295,12 @@ def mode_live(args):
     fig.text(0.02, 0.91, calib, color='#c1121f' if warn else '#4a5160', fontsize=10)
     funit = 'N' if not info or info.get('force_is_newtons') else 'u'
     units = UNITS if funit == 'N' else ['u', 'u', 'u', 'u·m', 'u·m', 'u·m']
-    fig.text(0.02, 0.10, f"Full-length arrow = {fr:g} {funit}\nFull arc (300°) = {tr:g} {units[3]}\n"
+    mz_rel = bool(info and info.get('mz_unit'))       # twist in its own relative units
+    if mz_rel:
+        units = units[:5] + ['tw']
+    tr_mz = args.twist_range if args.twist_range else (1.5 if mz_rel else tr)
+    fig.text(0.02, 0.10, f"Full-length arrow = {fr:g} {funit}\nFull arc (300°) = {tr:g} {units[3]}"
+             + (f", twist {tr_mz:g} tw (1 = average twist)" if mz_rel else "") + "\n"
                          "Arrows show the force applied to the coin\nr = record, z = re-zero, q = quit",
              fontsize=9, color='#4a5160', va='bottom')
     readout = [fig.text(0.02, 0.80 - 0.065 * i, "", fontsize=15, family='monospace',
@@ -350,10 +356,10 @@ def mode_live(args):
         if np.linalg.norm(total) > 0.04:
             arrow(start - total, total, COLORS['F'], 5, head=0.15)
         # Twists: Mz circles above the coin; Mx and My circle the +X and +Y edges
-        for axis, centre, radius, val, start in [((0, 0, 1), (0, 0, 0.55), 0.55, ft[5], -90),
-                                                 ((1, 0, 0), (COIN_R + 0.25, 0, 0), 0.35, ft[3], 0),
-                                                 ((0, 1, 0), (0, COIN_R + 0.25, 0), 0.35, ft[4], 0)]:
-            pts, end, tan = twist_arc(np.array(axis, float), np.array(centre), radius, val, tr, start)
+        for axis, centre, radius, val, start, rng in [((0, 0, 1), (0, 0, 0.55), 0.55, ft[5], -90, tr_mz),
+                                                      ((1, 0, 0), (COIN_R + 0.25, 0, 0), 0.35, ft[3], 0, tr),
+                                                      ((0, 1, 0), (0, COIN_R + 0.25, 0), 0.35, ft[4], 0, tr)]:
+            pts, end, tan = twist_arc(np.array(axis, float), np.array(centre), radius, val, rng, start)
             if pts is None:
                 continue
             drawn.append(ax.plot(*pts.T, color=COLORS['M'], lw=3.5)[0])
@@ -394,6 +400,8 @@ def main():
                     help="Force drawn as a full-length arrow (default 10 N; 2.5 for a relative-size model)")
     ap.add_argument('--torque-range', type=float, default=None,
                     help="Torque drawn as a full arc (default 0.03 N m; 0.01 for a relative-size model)")
+    ap.add_argument('--twist-range', type=float, default=None,
+                    help="Twist (Mz) drawn as a full arc, for a model with relative twist (default 1.5)")
     ap.add_argument('--press-point', action='store_true',
                     help="Start the total and shear arrows where the coin is pressed (needs a real calibration)")
     ap.add_argument('--label', default='run',

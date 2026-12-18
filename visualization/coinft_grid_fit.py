@@ -10,8 +10,14 @@ What a grid session can teach
   The fit works on the channel GROUPS (channels that always move together, found automatically),
   which is less noisy than 12 separate weights.
 
+Twist (Mz), from a twist session (coinft_grid_session.py --twist) given with --twist-session
+  Fitted on all 12 channels: twists are +1 (counter-clockwise) / -1 (clockwise) and every press is 0,
+  so pressing does not read as twist. RELATIVE: 1.0 = an average twist of that session.
+  Tested by leaving out one twist or press at a time.
+
 What it can NOT teach (left at 0 in the model, and said so in the arrow window)
-  - Fx, Fy (shear) and Mz (twist): no sideways push or twist was in the data.
+  - Fx, Fy (shear): no sideways push was in the data.
+  - Mz, if no twist session is given.
   - Newtons, unless a known weight was used: with tweezer presses the size is RELATIVE
     (1.0 = an average press of the session). Add --scale-session with a known-weight session
     (e.g. 3 presses of a 100 g weight at the centre) to turn it into newtons.
@@ -22,6 +28,7 @@ How good is it
 
 Usage:
   ./run.sh visualization/coinft_grid_fit.py coinA_tweezers --name coinA
+  ./run.sh visualization/coinft_grid_fit.py coinA_tweezers --name coinA --twist-session coinA_twist
   ./run.sh visualization/coinft_grid_fit.py coinA_tweezers --name coinA --scale-session coinA_100g_centre
   ./run.sh visualization/coinft_arrows.py --model coinA --press-point
 Writes hardware_configs/<name>_linear.json.
@@ -98,6 +105,7 @@ def main():
     ap.add_argument('sessions', nargs='+', help="Grid session name(s) in data/grid_sessions/")
     ap.add_argument('--name', required=True, help="Model name, e.g. coinA -> hardware_configs/coinA_linear.json")
     ap.add_argument('--scale-session', help="A known-weight grid session (--grams) to set newtons")
+    ap.add_argument('--twist-session', help="A twist session (--twist) to calibrate Mz")
     ap.add_argument('--max-drift', type=float, default=MAX_DRIFT, help=f"Leave out presses drifting more (default {MAX_DRIFT:g} counts)")
     ap.add_argument('--lam', type=float, default=LAMBDA, help=f"Ridge strength (default {LAMBDA:g})")
     args = ap.parse_args()
@@ -148,6 +156,34 @@ def main():
         unit = f"newtons (from {len(srows)} presses of {srows[0]['grams']:g} g, session {args.scale_session})"
         print(f"Force scale: {scale:.4f} N per unit, from {args.scale_session}")
 
+    # Twist: all 12 channels, presses -> 0, twists -> +1 / -1
+    w_mz, mz_test = None, None
+    if args.twist_session:
+        trows = [r for r in load_presses([args.twist_session], args.max_drift)
+                 if r.get('kind') == 'twist' and r['drift'] <= args.max_drift]
+        if not trows:
+            sys.exit(f"--twist-session {args.twist_session} has no usable twists.")
+        Xt = np.vstack([C, np.array([r['change'] for r in trows], float)])
+        yt = np.r_[np.zeros(len(C)), [r['dir'] for r in trows]]
+        is_tw = np.r_[np.zeros(len(C), bool), np.ones(len(trows), bool)]
+        sc = np.abs(Xt).mean()
+
+        def ridge(X, y):
+            Z = X / sc
+            return np.linalg.solve(Z.T @ Z + args.lam * np.eye(12), Z.T @ y) / sc
+        held = np.array([Xt[i] @ ridge(np.delete(Xt, i, 0), np.delete(yt, i)) for i in range(len(Xt))])
+        right = int((np.sign(held[is_tw]) == yt[is_tw]).sum())
+        mz_test = {'twists_right_direction': f"{right}/{int(is_tw.sum())}",
+                   'press_reads_as_twist_median': round(float(np.median(np.abs(held[~is_tw]))), 3),
+                   'press_reads_as_twist_max': round(float(np.abs(held[~is_tw]).max()), 3)}
+        print(f"\nTwist (Mz), each twist / press predicted without itself ({len(trows)} twists):")
+        print("  counter-clockwise: " + ' '.join(f'{v:+.2f}' for v in held[is_tw][yt[is_tw] > 0])
+              + "   (1.0 = an average twist)")
+        print("  clockwise:         " + ' '.join(f'{v:+.2f}' for v in held[is_tw][yt[is_tw] < 0]))
+        print(f"  right direction {right}/{int(is_tw.sum())}; a press reads as twist "
+              f"{mz_test['press_reads_as_twist_median']:.2f} (median), {mz_test['press_reads_as_twist_max']:.2f} (max)")
+        w_mz = ridge(Xt, yt)
+
     # 12-channel weights (each channel gets its group's weight) -> rows Fx Fy Fz Mx My Mz
     def per_channel(wg):
         w = np.zeros(12)
@@ -158,12 +194,17 @@ def main():
     W[2] = -scale * per_channel(wF)                   # Fz = -push (pressing down is negative)
     W[3] = -scale * per_channel(wY) * 1e-3            # Mx = -push * y   (N m)
     W[4] = scale * per_channel(wX) * 1e-3             # My =  push * x
+    if w_mz is not None:
+        W[5] = w_mz                                   # Mz in twist units (1.0 = an average twist)
     out = {
         'kind': 'linear',
         'description': f"{args.name}: fitted from grid presses ({', '.join(args.sessions)})",
         'W': np.round(W, 10).tolist(),
-        'calibrated': ['Fz', 'Mx', 'My'],
-        'not_calibrated': ['Fx', 'Fy', 'Mz'],
+        'calibrated': ['Fz', 'Mx', 'My'] + (['Mz'] if w_mz is not None else []),
+        'not_calibrated': ['Fx', 'Fy'] + ([] if w_mz is not None else ['Mz']),
+        'mz_unit': 'relative (1.0 = an average twist of the twist session)' if w_mz is not None else None,
+        'twist_session': args.twist_session,
+        'test_twist': mz_test,
         'force_unit': unit,
         'force_is_newtons': args.scale_session is not None,
         'groups': [[c + 1 for c in g] for g in groups],
