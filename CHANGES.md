@@ -75,4 +75,13 @@ These only add operator prompts. Readings and calculations are unchanged.
 | `visualization/visualize_coinfts.py` | Prints **HANDS OFF** while zeroing and **APPLY LOAD NOW** when it's done. |
 | `visualization/visualize_coinft_with_reference_sensor.py` | Same prompts, plus a plot title that is red while zeroing and turns green when you can load. The 1500-sample zero count is now a named constant. |
 | `calibration/coinft_data_collection.py` | Prompts for each stage: hands off, apply load (with a countdown), stop. It now waits until the zero samples have arrived before asking for load, and warns if too few arrived. |
-| `.gitignore` | Also ignores `*.html` (local notes), except `docs/arrow_view_plan.html`, the plan for `coinft_arrows.py`. |
+| `.gitignore` | Also ignores `*.html` (local notes), except the pages in `docs/` listed below. |
+
+## Shared pages (`docs/`)
+
+Open these in a browser; they need no internet.
+
+| File | What it is |
+|---|---|
+| `docs/arrow_view_plan.html` | The plan for `coinft_arrows.py`. |
+| `docs/coinA_tweezers_grid.html` | Results of a 13-point tweezer session (3 presses each) on coin A, made by `coinft_grid_html.py`. The 12 channels move in 4 groups of 3, and the +x side responds least. |
