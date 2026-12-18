@@ -1,0 +1,560 @@
+{
+ "description": "Press points on the CoinFT: every intersection of the hand-drawn transparency grid that lies inside the green sensor disc.",
+ "frame": {
+  "origin": "centre of the green CoinFT disc (circle fitted to its edge)",
+  "units": "mm",
+  "plus_x": "toward the 'x' written on the sensor (right in the photos)",
+  "plus_y": "toward the 'y' written on the sensor (up in the photos)",
+  "plus_z": "out of the sensor face toward the camera (right-handed frame)",
+  "axes_alignment": "x and y run along the drawn grid lines; not aligned to the sensor's internal electrode axes (not measured)"
+ },
+ "disc_radius_mm": 10.34,
+ "index_note": "i = grid column counted from the column through the centre (+ toward +x); j = grid row (+ toward +y). The grid is hand-drawn and unevenly spaced (1.7 to 3.4 mm between lines), so always use x_mm / y_mm, never i or j times a pitch.",
+ "position_uncertainty_mm": "about +/-0.2 (measured geometry only; does not include how precisely the probe is placed)",
+ "zones": {
+  "safe": "at least 1 mm inside the rim",
+  "near_rim": "inside the rim but less than 1 mm from it; contact may partly land on the rim"
+ },
+ "points": [
+  {
+   "id": "i-1_j+4",
+   "i": -1,
+   "j": 4,
+   "x_mm": -2.7,
+   "y_mm": 9.9,
+   "r_mm": 10.2,
+   "rim_margin_mm": 0.1,
+   "zone": "near_rim"
+  },
+  {
+   "id": "i+0_j+4",
+   "i": 0,
+   "j": 4,
+   "x_mm": 0.1,
+   "y_mm": 9.9,
+   "r_mm": 9.9,
+   "rim_margin_mm": 0.4,
+   "zone": "near_rim"
+  },
+  {
+   "id": "i-3_j+3",
+   "i": -3,
+   "j": 3,
+   "x_mm": -7.2,
+   "y_mm": 7.4,
+   "r_mm": 10.3,
+   "rim_margin_mm": 0.1,
+   "zone": "near_rim"
+  },
+  {
+   "id": "i-2_j+3",
+   "i": -2,
+   "j": 3,
+   "x_mm": -5.1,
+   "y_mm": 7.4,
+   "r_mm": 9.0,
+   "rim_margin_mm": 1.4,
+   "zone": "safe"
+  },
+  {
+   "id": "i-1_j+3",
+   "i": -1,
+   "j": 3,
+   "x_mm": -2.7,
+   "y_mm": 7.4,
+   "r_mm": 7.9,
+   "rim_margin_mm": 2.5,
+   "zone": "safe"
+  },
+  {
+   "id": "i+0_j+3",
+   "i": 0,
+   "j": 3,
+   "x_mm": 0.1,
+   "y_mm": 7.4,
+   "r_mm": 7.4,
+   "rim_margin_mm": 2.9,
+   "zone": "safe"
+  },
+  {
+   "id": "i+1_j+3",
+   "i": 1,
+   "j": 3,
+   "x_mm": 3.0,
+   "y_mm": 7.5,
+   "r_mm": 8.0,
+   "rim_margin_mm": 2.3,
+   "zone": "safe"
+  },
+  {
+   "id": "i+2_j+3",
+   "i": 2,
+   "j": 3,
+   "x_mm": 5.8,
+   "y_mm": 7.5,
+   "r_mm": 9.5,
+   "rim_margin_mm": 0.8,
+   "zone": "near_rim"
+  },
+  {
+   "id": "i-3_j+2",
+   "i": -3,
+   "j": 2,
+   "x_mm": -7.2,
+   "y_mm": 5.1,
+   "r_mm": 8.8,
+   "rim_margin_mm": 1.6,
+   "zone": "safe"
+  },
+  {
+   "id": "i-2_j+2",
+   "i": -2,
+   "j": 2,
+   "x_mm": -5.1,
+   "y_mm": 5.1,
+   "r_mm": 7.2,
+   "rim_margin_mm": 3.1,
+   "zone": "safe"
+  },
+  {
+   "id": "i-1_j+2",
+   "i": -1,
+   "j": 2,
+   "x_mm": -2.6,
+   "y_mm": 5.2,
+   "r_mm": 5.8,
+   "rim_margin_mm": 4.6,
+   "zone": "safe"
+  },
+  {
+   "id": "i+0_j+2",
+   "i": 0,
+   "j": 2,
+   "x_mm": 0.1,
+   "y_mm": 5.2,
+   "r_mm": 5.2,
+   "rim_margin_mm": 5.2,
+   "zone": "safe"
+  },
+  {
+   "id": "i+1_j+2",
+   "i": 1,
+   "j": 2,
+   "x_mm": 3.0,
+   "y_mm": 5.2,
+   "r_mm": 6.0,
+   "rim_margin_mm": 4.3,
+   "zone": "safe"
+  },
+  {
+   "id": "i+2_j+2",
+   "i": 2,
+   "j": 2,
+   "x_mm": 5.8,
+   "y_mm": 5.3,
+   "r_mm": 7.9,
+   "rim_margin_mm": 2.5,
+   "zone": "safe"
+  },
+  {
+   "id": "i+3_j+2",
+   "i": 3,
+   "j": 2,
+   "x_mm": 8.8,
+   "y_mm": 5.3,
+   "r_mm": 10.3,
+   "rim_margin_mm": 0.1,
+   "zone": "near_rim"
+  },
+  {
+   "id": "i-4_j+1",
+   "i": -4,
+   "j": 1,
+   "x_mm": -9.4,
+   "y_mm": 2.4,
+   "r_mm": 9.7,
+   "rim_margin_mm": 0.6,
+   "zone": "near_rim"
+  },
+  {
+   "id": "i-3_j+1",
+   "i": -3,
+   "j": 1,
+   "x_mm": -7.1,
+   "y_mm": 2.4,
+   "r_mm": 7.5,
+   "rim_margin_mm": 2.8,
+   "zone": "safe"
+  },
+  {
+   "id": "i-2_j+1",
+   "i": -2,
+   "j": 1,
+   "x_mm": -5.1,
+   "y_mm": 2.4,
+   "r_mm": 5.7,
+   "rim_margin_mm": 4.7,
+   "zone": "safe"
+  },
+  {
+   "id": "i-1_j+1",
+   "i": -1,
+   "j": 1,
+   "x_mm": -2.6,
+   "y_mm": 2.5,
+   "r_mm": 3.6,
+   "rim_margin_mm": 6.7,
+   "zone": "safe"
+  },
+  {
+   "id": "i+0_j+1",
+   "i": 0,
+   "j": 1,
+   "x_mm": 0.1,
+   "y_mm": 2.5,
+   "r_mm": 2.5,
+   "rim_margin_mm": 7.9,
+   "zone": "safe"
+  },
+  {
+   "id": "i+1_j+1",
+   "i": 1,
+   "j": 1,
+   "x_mm": 3.1,
+   "y_mm": 2.5,
+   "r_mm": 4.0,
+   "rim_margin_mm": 6.4,
+   "zone": "safe"
+  },
+  {
+   "id": "i+2_j+1",
+   "i": 2,
+   "j": 1,
+   "x_mm": 5.8,
+   "y_mm": 2.5,
+   "r_mm": 6.4,
+   "rim_margin_mm": 4.0,
+   "zone": "safe"
+  },
+  {
+   "id": "i+3_j+1",
+   "i": 3,
+   "j": 1,
+   "x_mm": 8.8,
+   "y_mm": 2.5,
+   "r_mm": 9.2,
+   "rim_margin_mm": 1.2,
+   "zone": "safe"
+  },
+  {
+   "id": "i-4_j+0",
+   "i": -4,
+   "j": 0,
+   "x_mm": -9.4,
+   "y_mm": 0.3,
+   "r_mm": 9.4,
+   "rim_margin_mm": 0.9,
+   "zone": "near_rim"
+  },
+  {
+   "id": "i-3_j+0",
+   "i": -3,
+   "j": 0,
+   "x_mm": -7.1,
+   "y_mm": 0.2,
+   "r_mm": 7.1,
+   "rim_margin_mm": 3.2,
+   "zone": "safe"
+  },
+  {
+   "id": "i-2_j+0",
+   "i": -2,
+   "j": 0,
+   "x_mm": -5.1,
+   "y_mm": 0.2,
+   "r_mm": 5.1,
+   "rim_margin_mm": 5.2,
+   "zone": "safe"
+  },
+  {
+   "id": "i-1_j+0",
+   "i": -1,
+   "j": 0,
+   "x_mm": -2.6,
+   "y_mm": 0.2,
+   "r_mm": 2.6,
+   "rim_margin_mm": 7.7,
+   "zone": "safe"
+  },
+  {
+   "id": "i+0_j+0",
+   "i": 0,
+   "j": 0,
+   "x_mm": 0.1,
+   "y_mm": 0.2,
+   "r_mm": 0.2,
+   "rim_margin_mm": 10.2,
+   "zone": "safe"
+  },
+  {
+   "id": "i+1_j+0",
+   "i": 1,
+   "j": 0,
+   "x_mm": 3.1,
+   "y_mm": 0.2,
+   "r_mm": 3.1,
+   "rim_margin_mm": 7.3,
+   "zone": "safe"
+  },
+  {
+   "id": "i+2_j+0",
+   "i": 2,
+   "j": 0,
+   "x_mm": 5.8,
+   "y_mm": 0.1,
+   "r_mm": 5.8,
+   "rim_margin_mm": 4.5,
+   "zone": "safe"
+  },
+  {
+   "id": "i+3_j+0",
+   "i": 3,
+   "j": 0,
+   "x_mm": 8.8,
+   "y_mm": 0.1,
+   "r_mm": 8.8,
+   "rim_margin_mm": 1.5,
+   "zone": "safe"
+  },
+  {
+   "id": "i-4_j-1",
+   "i": -4,
+   "j": -1,
+   "x_mm": -9.4,
+   "y_mm": -2.6,
+   "r_mm": 9.8,
+   "rim_margin_mm": 0.6,
+   "zone": "near_rim"
+  },
+  {
+   "id": "i-3_j-1",
+   "i": -3,
+   "j": -1,
+   "x_mm": -7.1,
+   "y_mm": -2.5,
+   "r_mm": 7.6,
+   "rim_margin_mm": 2.8,
+   "zone": "safe"
+  },
+  {
+   "id": "i-2_j-1",
+   "i": -2,
+   "j": -1,
+   "x_mm": -5.1,
+   "y_mm": -2.5,
+   "r_mm": 5.7,
+   "rim_margin_mm": 4.7,
+   "zone": "safe"
+  },
+  {
+   "id": "i-1_j-1",
+   "i": -1,
+   "j": -1,
+   "x_mm": -2.6,
+   "y_mm": -2.5,
+   "r_mm": 3.6,
+   "rim_margin_mm": 6.7,
+   "zone": "safe"
+  },
+  {
+   "id": "i+0_j-1",
+   "i": 0,
+   "j": -1,
+   "x_mm": 0.1,
+   "y_mm": -2.5,
+   "r_mm": 2.5,
+   "rim_margin_mm": 7.9,
+   "zone": "safe"
+  },
+  {
+   "id": "i+1_j-1",
+   "i": 1,
+   "j": -1,
+   "x_mm": 3.1,
+   "y_mm": -2.5,
+   "r_mm": 4.0,
+   "rim_margin_mm": 6.4,
+   "zone": "safe"
+  },
+  {
+   "id": "i+2_j-1",
+   "i": 2,
+   "j": -1,
+   "x_mm": 5.8,
+   "y_mm": -2.4,
+   "r_mm": 6.3,
+   "rim_margin_mm": 4.0,
+   "zone": "safe"
+  },
+  {
+   "id": "i+3_j-1",
+   "i": 3,
+   "j": -1,
+   "x_mm": 8.8,
+   "y_mm": -2.4,
+   "r_mm": 9.1,
+   "rim_margin_mm": 1.2,
+   "zone": "safe"
+  },
+  {
+   "id": "i-3_j-2",
+   "i": -3,
+   "j": -2,
+   "x_mm": -7.1,
+   "y_mm": -4.8,
+   "r_mm": 8.6,
+   "rim_margin_mm": 1.8,
+   "zone": "safe"
+  },
+  {
+   "id": "i-2_j-2",
+   "i": -2,
+   "j": -2,
+   "x_mm": -5.1,
+   "y_mm": -4.8,
+   "r_mm": 7.0,
+   "rim_margin_mm": 3.4,
+   "zone": "safe"
+  },
+  {
+   "id": "i-1_j-2",
+   "i": -1,
+   "j": -2,
+   "x_mm": -2.6,
+   "y_mm": -4.8,
+   "r_mm": 5.4,
+   "rim_margin_mm": 4.9,
+   "zone": "safe"
+  },
+  {
+   "id": "i+0_j-2",
+   "i": 0,
+   "j": -2,
+   "x_mm": 0.1,
+   "y_mm": -4.7,
+   "r_mm": 4.7,
+   "rim_margin_mm": 5.6,
+   "zone": "safe"
+  },
+  {
+   "id": "i+1_j-2",
+   "i": 1,
+   "j": -2,
+   "x_mm": 3.1,
+   "y_mm": -4.7,
+   "r_mm": 5.7,
+   "rim_margin_mm": 4.7,
+   "zone": "safe"
+  },
+  {
+   "id": "i+2_j-2",
+   "i": 2,
+   "j": -2,
+   "x_mm": 5.8,
+   "y_mm": -4.7,
+   "r_mm": 7.5,
+   "rim_margin_mm": 2.8,
+   "zone": "safe"
+  },
+  {
+   "id": "i+3_j-2",
+   "i": 3,
+   "j": -2,
+   "x_mm": 8.8,
+   "y_mm": -4.7,
+   "r_mm": 9.9,
+   "rim_margin_mm": 0.4,
+   "zone": "near_rim"
+  },
+  {
+   "id": "i-3_j-3",
+   "i": -3,
+   "j": -3,
+   "x_mm": -7.1,
+   "y_mm": -7.5,
+   "r_mm": 10.3,
+   "rim_margin_mm": 0.0,
+   "zone": "near_rim"
+  },
+  {
+   "id": "i-2_j-3",
+   "i": -2,
+   "j": -3,
+   "x_mm": -5.1,
+   "y_mm": -7.5,
+   "r_mm": 9.0,
+   "rim_margin_mm": 1.3,
+   "zone": "safe"
+  },
+  {
+   "id": "i-1_j-3",
+   "i": -1,
+   "j": -3,
+   "x_mm": -2.5,
+   "y_mm": -7.5,
+   "r_mm": 7.9,
+   "rim_margin_mm": 2.5,
+   "zone": "safe"
+  },
+  {
+   "id": "i+0_j-3",
+   "i": 0,
+   "j": -3,
+   "x_mm": 0.0,
+   "y_mm": -7.4,
+   "r_mm": 7.4,
+   "rim_margin_mm": 2.9,
+   "zone": "safe"
+  },
+  {
+   "id": "i+1_j-3",
+   "i": 1,
+   "j": -3,
+   "x_mm": 3.2,
+   "y_mm": -7.4,
+   "r_mm": 8.1,
+   "rim_margin_mm": 2.3,
+   "zone": "safe"
+  },
+  {
+   "id": "i+2_j-3",
+   "i": 2,
+   "j": -3,
+   "x_mm": 5.9,
+   "y_mm": -7.4,
+   "r_mm": 9.5,
+   "rim_margin_mm": 0.9,
+   "zone": "near_rim"
+  },
+  {
+   "id": "i-1_j-4",
+   "i": -1,
+   "j": -4,
+   "x_mm": -2.5,
+   "y_mm": -9.9,
+   "r_mm": 10.2,
+   "rim_margin_mm": 0.1,
+   "zone": "near_rim"
+  },
+  {
+   "id": "i+0_j-4",
+   "i": 0,
+   "j": -4,
+   "x_mm": 0.0,
+   "y_mm": -9.9,
+   "r_mm": 9.9,
+   "rim_margin_mm": 0.4,
+   "zone": "near_rim"
+  }
+ ]
+}

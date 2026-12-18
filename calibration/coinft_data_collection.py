@@ -35,6 +35,10 @@ coinft_data_list = []
 stop_daq = threading.Event()
 stop_cft = threading.Event()
 
+def banner(msg):
+    """Prints a hard-to-miss operator prompt."""
+    print("\n" + "=" * 60 + f"\n  {msg}\n" + "=" * 60, flush=True)
+
 def force_close_serial(port_name):
     try:
         test_ser = serial.Serial(port_name)
@@ -44,6 +48,7 @@ def force_close_serial(port_name):
         return False
 
 # 2a. ATI Taring
+banner(f"HANDS OFF - zeroing reference sensor ({ATI_TARE_IN_SECONDS:.0f} s). Do not touch anything.")
 print("Taring ATI...")
 with nidaqmx.Task() as tare_task:
     tare_task.ai_channels.add_ai_voltage_chan(ATI_CHANNELS)
@@ -124,11 +129,28 @@ try:
     t_daq.start()
     time.sleep(1.0) # 1-second leading buffer for ATI
     
+    banner("HANDS OFF - zeroing CoinFT...")
+    t_cft_start = time.time()
     t_cft.start()
-    time.sleep(SAMPLING_DURATION)
-    
+
+    # Section 5 uses CoinFT samples 10-50 as the zero baseline, so the sensor
+    # must stay unloaded until those have arrived.
+    BASELINE_SAMPLES_NEEDED = 60
+    while len(coinft_data_list) < BASELINE_SAMPLES_NEEDED and time.time() - t_cft_start < 5.0:
+        time.sleep(0.01)
+    if len(coinft_data_list) < BASELINE_SAMPLES_NEEDED:
+        print(f"WARNING: only {len(coinft_data_list)} CoinFT samples received - check the connection.")
+
+    banner("APPLY LOAD NOW - vary Fx, Fy, Fz, Mx, My, Mz (press, push sideways, twist)")
+    end_time = t_cft_start + SAMPLING_DURATION
+    while (remaining := end_time - time.time()) > 0:
+        print(f"\r  Keep loading... {remaining:4.0f} s left ", end="", flush=True)
+        time.sleep(min(0.25, remaining))
+    print()
+
     # REPLICATE MATLAB TIMING: CoinFT Stops, then ATI Stops
     stop_cft.set()
+    banner("STOP - remove load. Finishing up...")
     t_cft.join(timeout=2.0)
     time.sleep(1.0) # 1-second trailing buffer for ATI
     

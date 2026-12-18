@@ -1,0 +1,13 @@
+numpy
+scipy
+matplotlib
+h5py
+torch
+onnx
+onnxruntime
+pandas
+openpyxl
+pyserial==3.5
+python-decouple==3.8
+tqdm
+nidaqmx

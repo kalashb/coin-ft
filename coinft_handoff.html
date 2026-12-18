@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CoinFT calibration handoff</title>
+<meta name="claude:search" content="A one-page technical handoff on CoinFT force sensor calibration status. It explains that no unit is calibrated yet, gives an interim push-down conversion factor, a short script to measure a unit's own factor with one known weight, the raw serial packet formats, and hardware lessons. Plain scientific-memo layout with a copyable Python script.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1217);--ink:light-dark(#10131a,#e6e8ec);--mute:light-dark(#4a5160,#a3aab6);--red:light-dark(#c1121f,#ff6b74);--blue:light-dark(#0b4f8a,#7cb6ee);--rule:light-dark(#d9dde3,#2a303a);--code:light-dark(#f4f6f8,#171c24)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Literata,Georgia,serif;overflow-x:clip}
+main{max-width:860px;margin:0 auto;padding:40px 20px 80px}
+h1{font-size:clamp(32px,5vw,46px);line-height:1.08;font-weight:600;margin:0 0 14px}
+h2{font-size:24px;line-height:1.2;font-weight:600;margin:44px 0 10px;padding-top:18px;border-top:1px solid var(--rule)}
+p,li{max-width:70ch}.lead{font-size:19px}
+.mute{color:var(--mute);font-size:15px}
+.big{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:26px 0}
+.big div{border-left:4px solid var(--blue);padding:4px 0 4px 14px}
+.big b{display:block;font-size:30px;line-height:1.15;color:var(--blue)}
+.big div.warn{border-color:var(--red)}.big div.warn b{color:var(--red)}
+.formula{font-size:20px;padding:14px 18px;background:var(--code);border-radius:6px;margin:14px 0}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:10px 0}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:600}
+pre{overflow-x:auto;background:var(--code);padding:16px;border-radius:6px;font-size:13.5px;line-height:1.45}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em;overflow-wrap:anywhere}
+pre code{font-size:inherit;overflow-wrap:normal}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:16px;flex-wrap:wrap}
+button{font:600 15px Literata,serif;min-height:44px;padding:0 18px;border-radius:6px;border:1px solid var(--blue);background:var(--blue);color:#fff;cursor:pointer}
+button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+ol li,ul li{margin:6px 0}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body><main>
+<h1>CoinFT calibration: where it stands, and a factor you can use today</h1>
+<p class="lead">None of our CoinFT units has a full force calibration yet, including the one you have. Until we calibrate against the Bota Mini, use a <b>push-down-only conversion factor</b>: measure your own coin&rsquo;s factor in about two minutes with one known weight, using the script below.</p>
+<p style="border-left:4px solid var(--red);padding:6px 0 6px 14px;max-width:70ch"><b>Press the correct side.</b> Load goes on the face <b>opposite the shield</b>; the shield side sits down against the mount. Until Dec 17 every measurement here (including the 0.034 factor) was made pressing the shield side, so treat those numbers as unreliable and redo them on the correct side.</p>
+
+<div class="big">
+<div><b>~0.034 g/count</b>Starting push-down factor (&asymp; 3.4&times;10<sup>&minus;4</sup> N per count), measured on an earlier unit <b>pressing the wrong (shield) side</b>: redo</div>
+<div class="warn"><b>Unit-specific</b>Each coin differs; measure yours before trusting the numbers</div>
+<div><b>Push-down only</b>No shear, pull or torque until the Bota Mini calibration</div>
+</div>
+
+<h2>The factor</h2>
+<div class="formula">push-down force (g) &asymp; factor &times; &Sigma;<sub>12 channels</sub> (raw count &minus; hands-off raw count)</div>
+<ul>
+<li><b>Where 0.034 comes from:</b> 20 placements of 10&ndash;100 g at the centre of an earlier unit (Nov 19). On that unit it was within about &plusmn;6 g. <b>Those presses were on the shield side, so this factor needs redoing on the correct side.</b></li>
+<li><b>On your coin it may be off by tens of percent.</b> I&rsquo;m measuring my remaining 3 units from the same batch with the same script; that will show how much the factor varies between coins, and I&rsquo;ll send the numbers.</li>
+<li><b>It only holds for pressing down near the centre</b> of a coin sitting flat on a hard surface. Off-centre presses, sideways force and twisting will give wrong numbers.</li>
+<li>Re-zero (take the hands-off reading again) at the start of each session; the readings drift slowly.</li>
+</ul>
+
+<h2>Measure your coin&rsquo;s own factor (about 2 minutes)</h2>
+<ol>
+<li>Tape the coin flat to a hard table, <b>shield side down</b>, so the weight presses the face opposite the shield. Write a label on it (e.g. &ldquo;A&rdquo;).</li>
+<li>Have a known weight, ideally 50&ndash;100 g, and a small contact piece such as a pencil eraser, so the weight rests only on the centre of the coin.</li>
+<li>Run the script (needs <code>pip install pyserial numpy</code>):<br>
+<code>python coinft_quick_factor.py --port COM6 --link teensy --grams 100 --unit boss</code><br>
+Use <code>--link kitprog</code> if the coin is on a KitProg; on Linux the port looks like <code>/dev/ttyACM0</code>.</li>
+<li>It walks you through 5 &ldquo;hands off &rarr; weight on &rarr; weight off&rdquo; cycles and prints <b>YOUR FACTOR</b>. If it says the 5 placements spread more than ~10%, the weight wasn&rsquo;t sitting cleanly on the centre: redo it.</li>
+</ol>
+<p class="mute">Tested against simulated KitProg and Teensy data streams; not yet on a Teensy board itself.</p>
+
+<div class="bar"><b>coinft_quick_factor.py</b><button id="copy" type="button">Copy script</button></div>
+<pre><code id="src">#!/usr/bin/env python3
+&quot;&quot;&quot;
+Filename: coinft_quick_factor.py
+Description: Measure ONE CoinFT&#x27;s push-down factor with one known weight (5 placements, ~2 min).
+             Push-down force (g) = factor x sum of the 12 channel changes from the hands-off reading.
+             Needs only pyserial and numpy; works through a KitProg or the repo&#x27;s Teensy firmware.
+
+Setup: coin flat on a hard surface (taped down), weight placed at the centre on a small contact
+       (e.g. a pencil eraser) so it sits only on the coin.
+
+Usage:
+  python coinft_quick_factor.py --port /dev/ttyACM0 --grams 100 --unit A
+  python coinft_quick_factor.py --port COM6 --link teensy --grams 50 --unit boss
+Each result is added to quick_factors.json (next to this script) so units can be compared.
+&quot;&quot;&quot;
+import argparse
+import json
+import os
+import struct
+import time
+
+import numpy as np
+import serial
+
+LINK = &#x27;kitprog&#x27;        # set by --link
+GRAMS = 100.0           # set by --grams
+
+def packets(ser):
+    &quot;&quot;&quot;Yields the 12 raw channel counts of each packet.&quot;&quot;&quot;
+    if LINK == &#x27;kitprog&#x27;:
+        ser.write(b&#x27;i&#x27;); time.sleep(0.2); ser.reset_input_buffer()
+        ser.write(b&#x27;q&#x27;); time.sleep(0.05)
+        n = ser.read(1)[0] - 1            # bytes after the start byte, incl. end byte
+        ser.write(b&#x27;s&#x27;)
+        while True:
+            if ser.read(1) != b&#x27;\x02&#x27;:
+                continue
+            d = ser.read(n)
+            if len(d) == n and d[-1] == 0x03:
+                yield np.array(struct.unpack(&#x27;&lt;12H&#x27;, d[:24]), float)
+    else:
+        ser.write(b&#x27;i&#x27;); time.sleep(0.2); ser.reset_input_buffer()
+        ser.write(b&#x27;s&#x27;)
+        while True:
+            if ser.read(1) != b&#x27;\x00&#x27; or ser.read(1) != b&#x27;\x00&#x27;:
+                continue
+            d = ser.read(24)
+            if len(d) == 24:
+                yield np.array(struct.unpack(&#x27;&lt;12H&#x27;, d), float)
+
+def average(gen, ser, seconds):
+    ser.reset_input_buffer()              # drop data that piled up while you were busy
+    t0, rows = time.time(), []
+    while time.time() - t0 &lt; seconds:
+        rows.append(next(gen))
+    return np.median(rows, axis=0)
+
+def main(ser):
+    gen = packets(ser)
+    for _ in range(50):
+        next(gen)                         # skip the start-up transient
+    results = []
+    for k in range(1, 6):
+        input(f&quot;\n[{k}/5] Hands off, then press Enter &quot;); z1 = average(gen, ser, 2)
+        input(f&quot;Place the {GRAMS:g} g weight at the centre, let go, press Enter &quot;); time.sleep(1); load = average(gen, ser, 3)
+        input(&quot;Remove it, press Enter &quot;); time.sleep(1); z2 = average(gen, ser, 2)
+        s = (load - (z1 + z2) / 2).sum()
+        print(f&quot;  sum of the 12 channel changes: {s:.0f} counts -&gt; {GRAMS / s:.4f} g per count&quot;)
+        if s &lt; 50:
+            print(&quot;  !! very small change - is the weight on the coin? is the sensor streaming?&quot;)
+        results.append(GRAMS / s)
+    f = float(np.median(results))
+    print(f&quot;\nYOUR FACTOR: {f:.4f} g per count  =  {f * 0.00981:.2e} N per count&quot;)
+    print(&quot;Push-down force (g) = factor x sum of the 12 channel changes from the hands-off reading.&quot;)
+    return f, results
+
+if __name__ == &#x27;__main__&#x27;:
+    ap = argparse.ArgumentParser(description=&quot;Measure one CoinFT&#x27;s push-down factor with a known weight.&quot;)
+    ap.add_argument(&#x27;--port&#x27;, required=True, help=&quot;e.g. /dev/ttyACM0 or COM6&quot;)
+    ap.add_argument(&#x27;--link&#x27;, choices=[&#x27;kitprog&#x27;, &#x27;teensy&#x27;], default=&#x27;kitprog&#x27;)
+    ap.add_argument(&#x27;--grams&#x27;, type=float, required=True, help=&quot;the known weight, in grams&quot;)
+    ap.add_argument(&#x27;--unit&#x27;, required=True, help=&quot;a label for this coin, e.g. A, B, C (write it on the coin)&quot;)
+    a = ap.parse_args()
+    LINK, GRAMS = a.link, a.grams
+    ser = serial.Serial(a.port, 1000000 if LINK == &#x27;kitprog&#x27; else 115200, timeout=0.1)
+    try:
+        f, trials = main(ser)
+    finally:
+        ser.write(b&#x27;i&#x27;); ser.close()
+    log = os.path.join(os.path.dirname(os.path.abspath(__file__)), &#x27;quick_factors.json&#x27;)
+    rows = json.load(open(log)) if os.path.exists(log) else []
+    rows.append({&#x27;unit&#x27;: a.unit, &#x27;grams&#x27;: GRAMS, &#x27;g_per_count&#x27;: f, &#x27;trials&#x27;: trials,
+                 &#x27;link&#x27;: LINK, &#x27;time&#x27;: time.strftime(&#x27;%Y-%m-%d %H:%M:%S&#x27;)})
+    json.dump(rows, open(log, &#x27;w&#x27;), indent=1)
+    spread = np.ptp(trials) / f * 100
+    print(f&quot;Saved to {log}. Spread between your 5 placements: {spread:.0f}% &quot;
+          f&quot;({&#x27;good&#x27; if spread &lt; 10 else &#x27;noisy - check the weight sits only on the coin, centred&#x27;})&quot;)
+    units = {}
+    for r in rows:
+        units[r[&#x27;unit&#x27;]] = r[&#x27;g_per_count&#x27;]          # latest result per unit
+    if len(units) &gt; 1:
+        v = np.array(list(units.values()))
+        print(&quot;All units so far: &quot; + &quot;, &quot;.join(f&quot;{u} {x:.4f}&quot; for u, x in units.items())
+              + f&quot;  -&gt; mean {v.mean():.4f} g/count, units differ by +/-{v.std() / v.mean() * 100:.0f}%&quot;)
+</code></pre>
+
+<h2>Reading the raw data without the KitProg</h2>
+<p>The coin itself always sends the same thing: 12 channel counts, each an unsigned 16-bit little-endian number, about 200 times a second. Only the packaging differs:</p>
+<table class="stack"><thead><tr><th>Link</th><th>Speed</th><th>Each packet</th><th>Commands</th></tr></thead><tbody>
+<tr><td>Coin UART, direct or via KitProg</td><td>1,000,000 baud</td><td><code>0x02</code> + 24 data bytes + <code>0x03</code></td><td><code>q</code> replies with packet length + 1; <code>s</code> starts; <code>i</code> stops</td></tr>
+<tr><td>Repo&rsquo;s Teensy firmware</td><td>115200 (USB)</td><td><code>0x00 0x00</code> + 24 bytes per coin (48 for two coins)</td><td><code>s</code> starts; <code>i</code> stops; no <code>q</code></td></tr>
+</tbody></table>
+<p class="mute">The Teensy header bytes <code>0x00 0x00</code> can also occur inside the data, so a reader can occasionally lock onto the wrong place; the readings then look wildly wrong for a moment.</p>
+
+<h2>Hardware lessons that cost us days</h2>
+<ul>
+<li><b>Press the face opposite the shield.</b> Pressing the shield side still gives readings, but mirrored sideways and twist directions and a different load path.</li>
+<li>If the shield is left physically on but its wire is removed (e.g. so the coin lies flat), it floats electrically and may add noise or drift: check the noise floor against a coin with its shield connected.</li>
+<li><b>The short wires joining the SHD pads and the GND pads between the top and bottom boards are required</b> (fabrication deck, step F). Without them, two of our new coins sent scrambled data or nothing at all. Only the extra flex-PCB shield is optional.</li>
+<li>After flashing the V2 firmware, a &ldquo;checksum mismatch&rdquo; warning on verify is harmless: the firmware writes its own storage area after it starts.</li>
+<li>On the KitProg, the USB link sometimes drops when the sensor is pressed hard by hand, and comes back under a different port name.</li>
+<li>The CFT24 model files in the repo are for the lab&rsquo;s CFT24 unit only. On other coins they give wrong values and mix up the axes.</li>
+</ul>
+
+<h2>Next: a full calibration against the Bota Mini</h2>
+<p>For real forces in every direction (Fx, Fy, Fz) and torques (Mx, My, Mz), each coin needs its own calibration: record the coin and the Bota Mini together while applying varied pushes, shears and twists (about 15 recordings of 30&ndash;50 s), then train a model on them with the repo&rsquo;s <code>coinft_MLP_train.py</code>. The repo&rsquo;s recording script is written for an ATI sensor on an NI DAQ, so it needs a Bota reader and a way to line up the two sensors in time. That is the next piece I&rsquo;m building; once it works, you run the same procedure on your coin.</p>
+</main>
+<script>{const b=document.getElementById('copy');b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(document.getElementById('src').textContent);b.textContent='Copied'}catch(e){b.textContent='Select the text and copy'}setTimeout(()=>b.textContent='Copy script',2000)})}</script>
+</body></html>

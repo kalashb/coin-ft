@@ -143,6 +143,7 @@ def main():
     start_stream(ser)
 
     # 3. Tare (Offset Calibration)
+    print("\n" + "="*60 + "\n  HANDS OFF - zeroing sensors. Do not touch them.\n" + "="*60, flush=True)
     print(f"Taring... ({INITIAL_SAMPLES} samples)")
     # Initialize buffers for N sensors
     tare_buffers = [[] for _ in range(NUM_COINFTS)]
@@ -162,6 +163,7 @@ def main():
         offsets.append(np.mean(arr[IGNORED_SAMPLES:], axis=0))
         
     print("Tare complete.")
+    print("\n" + "="*60 + "\n  APPLY LOAD NOW - sensors are zeroed.\n" + "="*60, flush=True)
 
     # 4. Setup Plotting
     plt.ion()

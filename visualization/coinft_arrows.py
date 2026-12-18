@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""
+Filename: coinft_arrows.py
+Description: Live 3D arrow view of one CoinFT: force, shear and twist drawn on a model of the coin.
+             Plan: docs/arrow_view_plan.html
+
+What is drawn (forces are the force APPLIED to the coin)
+  red / green / blue   Fx, Fy, Fz from the centre of the coin. Pressing down = blue arrow pointing down.
+  black                the total force: Fx, Fy and Fz combined into one 3D arrow.
+  purple               shear: Fx and Fy combined, lying flat on the top of the coin.
+  orange curved        twist about each axis (Mz about the centre; Mx, My = tilts), right-hand rule.
+                       The arc sweeps further as the torque grows.
+
+Where the numbers come from
+  12 raw counts -> minus the hands-off zero -> calibration model -> Fx Fy Fz (N), Mx My Mz (N m).
+  --model picks hardware_configs/<model>_MLP.onnx + <model>_norm.json. The default CFT24 model was
+  made for the lab's CFT24 coin, not ours: arrows then show rough direction only, and the window
+  says UNCALIBRATED. A coin's own model (trained against the Bota Mini) plugs in with --model.
+
+Where the press is (--press-point)
+  A press off the centre also tilts the coin, so the press point can be worked out from the torques:
+  x = -My / Fz, y = Mx / Fz (force applied on the top face). With --press-point the total and shear
+  arrows start there and a dot marks it. This needs a correct calibration: with the generic CFT24
+  model it lands in the wrong place, so it is off by default and the arrows start at the centre.
+
+Keys in the window: r = start / stop recording, z = re-zero (hands off first), q = quit.
+
+Recording (r)
+  Each recording is saved to data/recordings/<date>_<time>_<label>_<n>.csv, one row per packet:
+  time (s), the 12 raw counts, their change from the zero, and Fx Fy Fz Mx My Mz from the model.
+  Say what you did in --label (e.g. --label press_centre); the number counts up within a session.
+
+Usage:
+  ./run.sh visualization/coinft_arrows.py
+  ./run.sh visualization/coinft_arrows.py --fake                 # no hardware, made-up loads
+  ./run.sh visualization/coinft_arrows.py --force-range 5 --torque-range 0.05
+  ./run.sh visualization/coinft_arrows.py --model coinA --press-point
+  ./run.sh visualization/coinft_arrows.py --label shear_x
+"""
+
+import argparse
+import os
+import sys
+import threading
+import time
+from collections import deque
+
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.animation import FuncAnimation
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from coinft_axis_check import DEFAULT_SENSOR, CoinFT, banner, find_port, load_model  # noqa: E402
+
+REC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'recordings')
+
+SMOOTH_SECONDS = 0.2
+COIN_R = 1.0                 # the coin is drawn with radius 1; arrows are scaled to it
+COIN_RADIUS_M = 0.010        # the real coin's sensing radius (20 mm across)
+MIN_FZ_FOR_POINT = 0.3       # N; below this much push the press point is just noise
+MIN_SHEAR_FOR_ANGLE = 0.2    # N; below this the shear's direction is just noise, so it isn't shown
+COIN_H = 0.15                # drawn thickness
+FULL_ARROW = 1.6             # a force equal to --force-range draws an arrow this long
+MAX_SWEEP_DEG = 300          # a torque equal to --torque-range sweeps this far round
+COLORS = {'Fx': '#c1121f', 'Fy': '#1d7a3a', 'Fz': '#0b4f8a', 'shear': '#6a2c91', 'M': '#d96c00',
+          'F': '#10131a'}
+NAMES = ['Fx', 'Fy', 'Fz', 'Mx', 'My', 'Mz']
+UNITS = ['N', 'N', 'N', 'N·m', 'N·m', 'N·m']
+
+
+# =========================
+# Data
+# =========================
+def recent_ft(sensor, seconds):
+    """Mean of the 6 values over the last `seconds` (zeros if nothing yet)."""
+    with sensor.lock:
+        rows = list(sensor.history)
+    if not rows:
+        return np.zeros(6)
+    t_end = rows[-1][0]
+    return np.mean([r[1] for r in rows if r[0] >= t_end - seconds], axis=0)
+
+
+def rezero(sensor, seconds=0.5):
+    """Folds the current reading into the zero (call with hands off)."""
+    with sensor.lock:
+        rows = list(sensor.history)
+    if rows:
+        t_end = rows[-1][0]
+        sensor.offset = sensor.offset + np.mean([r[2] for r in rows if r[0] >= t_end - seconds], axis=0)
+        with sensor.lock:
+            sensor.history.clear()
+
+
+def open_sensor(port, model, auto_port):
+    predict, path = load_model(model)
+    sensor = CoinFT(port, predict, auto_port=auto_port)
+    sensor.start()
+    banner("HANDS OFF - zeroing the CoinFT. Do not touch it.")
+    t0 = time.time()
+    while sensor.zero_progress() < 1.0:
+        if time.time() - t0 > 5.0 and sensor.count == 0:
+            sensor.stop()
+            sys.exit("No data packets from the CoinFT after 5 s (the port opened, but nothing valid is streaming).\n"
+                     "Check: board powered? shield wire on SHD? Try: ./run.sh visualization/coinft_link_check.py")
+        time.sleep(0.05)
+    sensor.finish_zero()
+    return sensor
+
+
+class FakeSensor:
+    """Made-up loads that cycle through press, pull, shear and twist."""
+
+    def __init__(self, fr, tr):
+        self.lock = threading.Lock()
+        self.history = deque(maxlen=2000)
+        self.connected = True
+        self.running = True
+        self.record = None
+        self.fr, self.tr = fr, tr
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        t0 = time.time()
+        rng = np.random.default_rng(0)
+        while self.running:
+            t = time.time() - t0
+            a = 0.6 * t
+            fz = -0.8 * self.fr * abs(np.sin(0.4 * t))                 # pressing, harder and softer
+            px, py = 0.006 * np.cos(0.25 * t), 0.006 * np.sin(0.25 * t)  # press point circles 6 mm out
+            ft = np.array([0.4 * self.fr * np.cos(a), 0.4 * self.fr * np.sin(a), fz,
+                           py * fz, -px * fz,                            # tilt from pressing off-centre
+                           0.9 * self.tr * np.sin(0.3 * t)])
+            ft += rng.normal(0, 0.01, 6) * np.r_[[self.fr] * 3, [self.tr] * 3]
+            row = (time.time(), ft, None)
+            with self.lock:
+                self.history.append(row)
+                if self.record is not None:
+                    self.record.append(row)
+            time.sleep(0.005)
+
+    def stop(self):
+        self.running = False
+
+
+# =========================
+# Drawing
+# =========================
+class Recorder:
+    """Collects the sensor's packets between two presses of r and saves them as a CSV."""
+
+    def __init__(self, sensor, label, info):
+        self.sensor, self.label, self.info = sensor, label, info
+        self.n = 0
+        self.t0 = None
+        self.offset = None
+
+    @property
+    def on(self):
+        return self.t0 is not None
+
+    def start(self):
+        self.offset = getattr(self.sensor, 'offset', None)
+        with self.sensor.lock:
+            self.sensor.record = []
+        self.t0 = time.time()
+        print(f"\nRECORDING ({self.label}) - press r again to stop.", flush=True)
+
+    def stop(self):
+        with self.sensor.lock:
+            rows, self.sensor.record = self.sensor.record, None
+        secs = time.time() - self.t0
+        self.t0 = None
+        if not rows:
+            print("Nothing recorded (no packets arrived).", flush=True)
+            return
+        self.n += 1
+        os.makedirs(REC_DIR, exist_ok=True)
+        name = f"{time.strftime('%Y%m%d_%H%M%S')}_{self.label}_{self.n}.csv"
+        path = os.path.join(REC_DIR, name)
+        ch = range(1, 13)
+        head = (['t_s'] + [f'raw{c}' for c in ch] + [f'change{c}' for c in ch]
+                + ['Fx_N', 'Fy_N', 'Fz_N', 'Mx_Nm', 'My_Nm', 'Mz_Nm'])
+        t_first = rows[0][0]
+        with open(path, 'w') as f:
+            for k, v in self.info.items():
+                f.write(f"# {k}: {v}\n")
+            f.write(','.join(head) + '\n')
+            for t, ft, d in rows:
+                d = np.full(12, np.nan) if d is None else np.asarray(d)
+                raw = d + self.offset if self.offset is not None else np.full(12, np.nan)
+                vals = [t - t_first, *raw, *d, *ft]
+                f.write(','.join(f'{v:.6g}' for v in vals) + '\n')
+        print(f"Saved {len(rows)} samples ({secs:.1f} s) to {os.path.relpath(path)}", flush=True)
+
+
+def press_point(ft):
+    """Where on the top face the force is applied, in coin radii, or None if it can't be told."""
+    fz = ft[2]
+    if abs(fz) < MIN_FZ_FOR_POINT:
+        return None
+    x, y = -ft[4] / fz / COIN_RADIUS_M, ft[3] / fz / COIN_RADIUS_M
+    if np.hypot(x, y) > 1.1 * COIN_R:      # off the coin: the estimate is not believable
+        return None
+    return np.array([x, y, 0.0])
+
+
+def axis_frame(axis):
+    """Two unit vectors spanning the plane perpendicular to `axis` (right-handed: u x v = axis)."""
+    axis = np.asarray(axis, float)
+    u = np.array([0, 0, 1.0]) if abs(axis[2]) < 0.9 else np.array([1.0, 0, 0])
+    u = u - axis * (u @ axis); u /= np.linalg.norm(u)
+    return u, np.cross(axis, u)
+
+
+def twist_arc(axis, centre, radius, torque, trange, start_deg=0.0):
+    """Points of an arc about `axis` sweeping in the torque's direction, and its end tangent."""
+    sweep = np.radians(MAX_SWEEP_DEG * min(abs(torque) / trange, 1.0)) * np.sign(torque)
+    if abs(sweep) < np.radians(8):
+        return None, None, None
+    u, v = axis_frame(axis)
+    s = np.radians(start_deg)
+    th = np.linspace(s, s + sweep, 40)
+    pts = centre + radius * (np.outer(np.cos(th), u) + np.outer(np.sin(th), v))
+    end = th[-1]
+    tangent = np.sign(sweep) * (-np.sin(end) * u + np.cos(end) * v)
+    return pts, pts[-1], tangent
+
+
+def draw_coin(ax):
+    """A flat cylinder with +X / +Y marks on top (top face at z = 0)."""
+    a = np.linspace(0, 2 * np.pi, 60)
+    r = np.linspace(0, COIN_R, 2)
+    A, R = np.meshgrid(a, r)
+    ax.plot_surface(R * np.cos(A), R * np.sin(A), np.zeros_like(A), color='#b9c2cc', alpha=0.55, linewidth=0)
+    Z = np.array([[-COIN_H], [0.0]]) * np.ones((2, 60))
+    ax.plot_surface(COIN_R * np.cos(A[:1].repeat(2, 0)), COIN_R * np.sin(A[:1].repeat(2, 0)), Z,
+                    color='#8a949f', alpha=0.45, linewidth=0)
+    ax.plot(COIN_R * np.cos(a), COIN_R * np.sin(a), 0, color='#4a5160', lw=1.2)
+    ax.plot([0, COIN_R], [0, 0], [0, 0], color='#4a5160', lw=1, ls='--')
+    ax.plot([0, 0], [0, COIN_R], [0, 0], color='#4a5160', lw=1, ls='--')
+    ax.text(COIN_R * 1.08, 0, 0, '+X', fontsize=10)
+    ax.text(0, COIN_R * 1.08, 0, '+Y', fontsize=10)
+
+
+def mode_live(args):
+    fr, tr = args.force_range, args.torque_range
+    if args.fake:
+        sensor = FakeSensor(fr, tr)
+        calib = "FAKE DATA - no hardware is being read"
+        warn = True
+    else:
+        port = args.port or find_port()
+        sensor = open_sensor(port, args.model, auto_port=args.port is None)
+        print(f"Port: {sensor.port}")
+        warn = args.model == DEFAULT_SENSOR
+        calib = (f"UNCALIBRATED - generic {DEFAULT_SENSOR} model, not this coin's: direction and rough size only"
+                 if warn else f"model: {args.model}")
+    print("Ready. In the window: z = re-zero (hands off first), q = quit.", flush=True)
+
+    fig = plt.figure(figsize=(12, 8))
+    fig.canvas.manager.set_window_title("CoinFT arrows")
+    ax = fig.add_axes([0.28, 0.04, 0.72, 0.86], projection='3d')
+    lim = FULL_ARROW * 1.05
+    ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim); ax.set_zlim(-lim, lim)
+    ax.set_box_aspect((1, 1, 1), zoom=1.35)
+    ax.set_xticks([]); ax.set_yticks([]); ax.set_zticks([])
+    ax.set_xlabel('X'); ax.set_ylabel('Y'); ax.set_zlabel('Z')
+    ax.view_init(elev=22, azim=-55)
+    draw_coin(ax)
+    fig.suptitle("CoinFT live forces and twists", fontsize=15, x=0.02, ha='left')
+    fig.text(0.02, 0.91, calib, color='#c1121f' if warn else '#4a5160', fontsize=10)
+    fig.text(0.02, 0.10, f"Full-length arrow = {fr:g} N\nFull arc (300°) = {tr:g} N·m\n"
+                         "Arrows show the force applied to the coin\nr = record, z = re-zero, q = quit",
+             fontsize=9, color='#4a5160', va='bottom')
+    readout = [fig.text(0.02, 0.80 - 0.065 * i, "", fontsize=15, family='monospace',
+                        color=COLORS.get(n, COLORS['M'])) for i, n in enumerate(NAMES)]
+    shear_txt = fig.text(0.02, 0.80 - 0.065 * 6, "", fontsize=13, family='monospace', color=COLORS['shear'])
+    total_txt = fig.text(0.02, 0.80 - 0.065 * 7, "", fontsize=13, family='monospace', color=COLORS['F'])
+    point_txt = fig.text(0.02, 0.80 - 0.065 * 8, "", fontsize=11, family='monospace', color='#4a5160')
+    link_txt = fig.text(0.02, 0.24, "", fontsize=11, color='#c1121f')
+    rec_txt = fig.text(0.98, 0.93, "", fontsize=14, color='#c1121f', ha='right', weight='bold')
+    drawn = []
+    rec = Recorder(sensor, args.label, {
+        'model': 'FAKE' if args.fake else args.model,
+        'note': 'Fx..Mz come from the model above; with CFT24 they are NOT this coin\'s calibration',
+        'started': time.strftime('%Y-%m-%d %H:%M:%S')})
+
+    def on_key(event):
+        if event.key == 'r':
+            rec.stop() if rec.on else rec.start()
+        elif event.key == 'z' and not args.fake:
+            rezero(sensor)
+            print("Re-zeroed.", flush=True)
+        elif event.key == 'q':
+            plt.close(fig)
+
+    fig.canvas.mpl_connect('key_press_event', on_key)
+
+    def arrow(start, vec, color, lw, head=0.25, alpha=1.0):
+        drawn.append(ax.quiver(*start, *vec, color=color, linewidth=lw, arrow_length_ratio=head,
+                               normalize=False, alpha=alpha))
+
+    def update(_frame):
+        for h in drawn:
+            h.remove()
+        drawn.clear()
+        ft = recent_ft(sensor, SMOOTH_SECONDS)
+        k = FULL_ARROW / fr
+        clip = lambda v: float(np.clip(v * k, -FULL_ARROW * 1.2, FULL_ARROW * 1.2))
+        fx, fy, fz = (clip(v) for v in ft[:3])
+        o = np.zeros(3)
+        p = press_point(ft) if args.press_point else None
+        start = o if p is None else p
+        if p is not None:
+            drawn.append(ax.scatter(*p, color=COLORS['F'], s=40))
+        # Shear lies on the top face: wide and see-through, so the Fx / Fy arrows show inside it
+        if np.hypot(fx, fy) > 0.04:
+            arrow(start + (0, 0, 0.01), (fx, fy, 0), COLORS['shear'], 9, alpha=0.45)
+        for vec, name in [((fx, 0, 0), 'Fx'), ((0, fy, 0), 'Fy'), ((0, 0, fz), 'Fz')]:
+            if np.linalg.norm(vec) > 0.04:
+                arrow(o, vec, COLORS[name], 3)
+        # The total force: one 3D arrow ending at the press point, as if pushing on it
+        total = np.array([fx, fy, fz])
+        if np.linalg.norm(total) > 0.04:
+            arrow(start - total, total, COLORS['F'], 5, head=0.15)
+        # Twists: Mz circles above the coin; Mx and My circle the +X and +Y edges
+        for axis, centre, radius, val, start in [((0, 0, 1), (0, 0, 0.55), 0.55, ft[5], -90),
+                                                 ((1, 0, 0), (COIN_R + 0.25, 0, 0), 0.35, ft[3], 0),
+                                                 ((0, 1, 0), (0, COIN_R + 0.25, 0), 0.35, ft[4], 0)]:
+            pts, end, tan = twist_arc(np.array(axis, float), np.array(centre), radius, val, tr, start)
+            if pts is None:
+                continue
+            drawn.append(ax.plot(*pts.T, color=COLORS['M'], lw=3.5)[0])
+            arrow(end - 0.2 * tan, 0.2 * tan, COLORS['M'], 3.5, head=0.9)
+        for t, n, u, v in zip(readout, NAMES, UNITS, ft):
+            t.set_text(f"{n} {v:+8.3f} {u}")
+        sh = np.hypot(*ft[:2])
+        # The direction of a tiny shear is just noise or offset, so it is only shown for a real push
+        where = f"at {np.degrees(np.arctan2(ft[1], ft[0])):+5.0f}° from +X" if sh >= MIN_SHEAR_FOR_ANGLE else ""
+        shear_txt.set_text(f"shear {sh:7.3f} N  {where}")
+        total_txt.set_text(f"total {np.linalg.norm(ft[:3]):7.3f} N")
+        if args.press_point:
+            point_txt.set_text("press point: centre (too light to tell)" if p is None else
+                               f"press point: x {p[0] * COIN_RADIUS_M * 1000:+.1f} mm, "
+                               f"y {p[1] * COIN_RADIUS_M * 1000:+.1f} mm")
+        link_txt.set_text("" if sensor.connected else "USB DISCONNECTED - reconnecting...")
+        rec_txt.set_text(f"● REC {time.time() - rec.t0:4.0f} s  ({args.label})" if rec.on
+                         else f"r = record ({rec.n} saved)")
+
+    _ani = FuncAnimation(fig, update, interval=70, cache_frame_data=False)
+    try:
+        plt.show()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if rec.on:
+            rec.stop()          # closing the window mid-recording still saves it
+        sensor.stop()
+        print("Closed.")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Live 3D arrow view of a CoinFT's force, shear and twist.")
+    ap.add_argument('--port', default=None, help="Serial port (default: auto-detect the KitProg)")
+    ap.add_argument('--model', default=DEFAULT_SENSOR,
+                    help=f"Calibration model prefix in hardware_configs/ (default {DEFAULT_SENSOR}, not ours)")
+    ap.add_argument('--force-range', type=float, default=10.0, help="Force (N) drawn as a full-length arrow")
+    ap.add_argument('--torque-range', type=float, default=0.03,
+                    help="Torque (N m) drawn as a full arc; small so a gentle twist reaches half")
+    ap.add_argument('--press-point', action='store_true',
+                    help="Start the total and shear arrows where the coin is pressed (needs a real calibration)")
+    ap.add_argument('--label', default='run',
+                    help="Name for recordings, e.g. press_centre (saved in data/recordings/)")
+    ap.add_argument('--fake', action='store_true', help="Made-up loads, no hardware")
+    mode_live(ap.parse_args())
+
+
+if __name__ == '__main__':
+    main()

@@ -49,6 +49,7 @@ END_BYTE = 3
 PLOT_DURATION = 10.0      # Seconds of history to display
 MOVING_AVG_WINDOW = 30    # Rolling average window size
 MAX_QUEUE_SIZE = 10000
+COINFT_ZERO_SAMPLES = 1500  # CoinFT samples averaged for the zero offset (sensor must be unloaded)
 
 # File Paths
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -101,6 +102,7 @@ mu_y = np.array(norm_data['mu_y'])
 sd_y = np.array(norm_data['sd_y'])
 
 # 3. Perform ATI Taring
+print("\n" + "="*60 + "\n  HANDS OFF - zeroing reference sensor. Do not touch anything.\n" + "="*60)
 print("Taring ATI sensor...")
 with nidaqmx.Task() as task:
     task.ai_channels.add_ai_voltage_chan(NI_DEVICE, min_val=-10.0, max_val=10.0)
@@ -190,7 +192,7 @@ def read_CoinFT():
     """Reads data from the custom CoinFT sensor via Serial."""
     global stop_flag, read_count, got_initial_offset, offset_CoinFT, offset_CoinFT_list
     
-    initial_sample_num = 1500
+    initial_sample_num = COINFT_ZERO_SAMPLES
     ft_bias_ready = False
     ft_bias = None
 
@@ -222,6 +224,7 @@ def read_CoinFT():
                 offset_CoinFT = np.mean(offset_CoinFT_list[5:], axis=0)
                 got_initial_offset = True
                 print(f"CoinFT Offset Calibrated.")
+                print("\n" + "="*60 + "\n  APPLY LOAD NOW - CoinFT is zeroed.\n" + "="*60, flush=True)
                 continue
 
             if not got_initial_offset:
@@ -282,6 +285,15 @@ def update_plot(frame):
 
     now = time.time()
     cutoff = now - PLOT_DURATION
+
+    # Operator prompt: tell the user when it is safe to load the sensor
+    if got_initial_offset:
+        status_text.set_text('APPLY LOAD - CoinFT zeroed')
+        status_text.set_color('green')
+    else:
+        pct = min(100, 100 * read_count // COINFT_ZERO_SAMPLES)
+        status_text.set_text(f'HANDS OFF - zeroing CoinFT ({pct}%)')
+        status_text.set_color('red')
 
     # 1. Consume ATI Queue
     new_t_ati = []
@@ -372,7 +384,8 @@ def update_plot(frame):
 #########################
 
 fig, (ax_force, ax_torque) = plt.subplots(2, 1, figsize=(14, 10), sharex=True)
-plt.subplots_adjust(left=0.1, bottom=0.1, right=0.95, top=0.95, hspace=0.25)
+plt.subplots_adjust(left=0.1, bottom=0.1, right=0.95, top=0.91, hspace=0.25)
+status_text = fig.suptitle('', fontsize=16, fontweight='bold')
 
 lines_ati_force, lines_sens_force = [], []
 lines_ati_torque, lines_sens_torque = [], []
@@ -438,6 +451,7 @@ if __name__ == "__main__":
     print("\n" + "="*50)
     print(" >>> SYSTEM READY.")
     print(" >>> PRESS [ENTER] TO START DATA COLLECTION & PLOTTING")
+    print(" >>> Keep HANDS OFF after pressing Enter until the plot title turns green.")
     print("="*50 + "\n")
     input()
 
