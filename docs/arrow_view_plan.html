@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CoinFT arrow view plan</title>
+<meta name="claude:search" content="A one-page plan for a live 3D arrow display of a CoinFT force/torque sensor. It describes what the display shows (three force arrows, a shear arrow and twist arrows on a coin), where the numbers come from, conventions, the build steps and open questions. Scientific-memo layout with a labelled diagram.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1217);--ink:light-dark(#10131a,#e6e8ec);--mute:light-dark(#4a5160,#a3aab6);--red:light-dark(#c1121f,#ff6b74);--blue:light-dark(#0b4f8a,#7cb6ee);--green:light-dark(#1d7a3a,#6fd08c);--purple:light-dark(#6a2c91,#c79bea);--orange:light-dark(#b85a00,#ffb05c);--rule:light-dark(#d9dde3,#2a303a);--soft:light-dark(#f4f6f8,#171c24)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Literata,Georgia,serif;overflow-x:clip}
+main{max-width:1000px;margin:0 auto;padding:40px 20px 80px}
+h1{font-size:clamp(32px,5vw,46px);line-height:1.08;font-weight:600;margin:0 0 14px}
+h2{font-size:24px;line-height:1.2;font-weight:600;margin:44px 0 10px;padding-top:18px;border-top:1px solid var(--rule)}
+p,li{max-width:70ch}.lead{font-size:19px}.mute{color:var(--mute);font-size:15px}
+.hero{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:28px;align-items:center;margin:24px 0}
+@media(max-width:760px){.hero{grid-template-columns:minmax(0,1fr)}}
+svg{width:100%;height:auto;display:block}
+svg text{font:15px Literata,serif;fill:var(--ink)}
+.legend li{list-style:none;margin:10px 0;padding-left:0}
+.k{display:inline-block;width:14px;height:14px;border-radius:3px;margin-right:8px;vertical-align:-2px}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:10px 0}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--rule);vertical-align:top}th{font-weight:600}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em;overflow-wrap:anywhere}
+.steps{display:grid;gap:10px;margin:16px 0;padding:0}
+.steps li{list-style:none;display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;align-items:start;padding:12px 14px;background:var(--soft);border-radius:6px;max-width:none}
+.steps b.n{font-size:20px;color:var(--blue);min-width:1.4em}
+.status{font-weight:600}.done{color:var(--green)}.next{color:var(--orange)}.wait{color:var(--red)}
+.q li{margin:10px 0}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body><main>
+<h1>CoinFT live view: force and twist as arrows on the coin</h1>
+<p class="lead">We&rsquo;re building a live 3D window that shows what the CoinFT feels as arrows on a drawing of the coin: three force arrows, one shear arrow and twist arrows. It replaces the moving-surface view. The arrows are only as correct as the coin&rsquo;s calibration, so until each coin is calibrated against the Bota Mini, they show direction and rough size, not trustworthy newtons.</p>
+
+<div class="hero">
+<svg viewBox="0 0 520 400" role="img" aria-label="Diagram of the coin with force, shear and twist arrows">
+<defs>
+<marker id="hr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c1121f"/></marker>
+<marker id="hg" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1d7a3a"/></marker>
+<marker id="hb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0b4f8a"/></marker>
+<marker id="hp" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6a2c91"/></marker>
+<marker id="ho" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#b85a00"/></marker>
+</defs>
+<ellipse cx="250" cy="250" rx="150" ry="55" fill="#b9c2cc" opacity=".55" stroke="#4a5160" stroke-width="2"/>
+<ellipse cx="250" cy="262" rx="150" ry="55" fill="none" stroke="#4a5160" stroke-width="1" opacity=".5"/>
+<line x1="250" y1="250" x2="400" y2="250" stroke="#4a5160" stroke-dasharray="4 4" opacity=".6"/>
+<line x1="250" y1="250" x2="170" y2="210" stroke="#4a5160" stroke-dasharray="4 4" opacity=".6"/>
+<line x1="250" y1="250" x2="370" y2="250" stroke="#c1121f" stroke-width="5" marker-end="url(#hr)"/>
+<text x="378" y="240" fill="#c1121f">Fx</text>
+<line x1="250" y1="250" x2="190" y2="220" stroke="#1d7a3a" stroke-width="5" marker-end="url(#hg)"/>
+<text x="150" y="212">Fy</text>
+<line x1="250" y1="250" x2="250" y2="90" stroke="#0b4f8a" stroke-width="5" marker-end="url(#hb)"/>
+<text x="260" y="96">Fz</text>
+<line x1="250" y1="250" x2="330" y2="285" stroke="#6a2c91" stroke-width="6" marker-end="url(#hp)"/>
+<text x="338" y="305">shear (Fx + Fy)</text>
+<path d="M210 140 A40 14 0 1 0 290 140" fill="none" stroke="#b85a00" stroke-width="4" marker-end="url(#ho)"/>
+<text x="300" y="150">Mz twist</text>
+<path d="M435 230 A14 40 0 1 1 435 290" fill="none" stroke="#b85a00" stroke-width="4" marker-end="url(#ho)"/>
+<text x="452" y="264">Mx</text>
+<path d="M120 300 A40 14 0 0 1 60 270" fill="none" stroke="#b85a00" stroke-width="4" marker-end="url(#ho)"/>
+<text x="40" y="320">My</text>
+<text x="404" y="258" font-size="13">+X</text>
+</svg>
+<ul class="legend">
+<li><span class="k" style="background:#c1121f"></span><span class="k" style="background:#1d7a3a"></span><span class="k" style="background:#0b4f8a"></span><b>Three force arrows</b> along X, Y and Z from the coin&rsquo;s centre. Length = force; they flip when the force reverses.</li>
+<li><span class="k" style="background:#6a2c91"></span><b>Shear arrow</b> lying flat on the coin: the sideways push (Fx and Fy combined), pointing the way the top is being dragged.</li>
+<li><span class="k" style="background:#b85a00"></span><b>Twist arrows</b>: a curved arrow around each axis. Mz is a twist about the coin&rsquo;s centre; Mx and My are tilts. The sweep of the arc grows with the torque; the arrowhead shows the direction.</li>
+<li>Beside it: the six numbers with units, a calibration label, and a re-zero key.</li>
+</ul>
+</div>
+
+<h2>Where the numbers come from</h2>
+<ul class="steps">
+<li><b class="n">1</b><div><b>Coin &rarr; 12 raw counts</b>, about 200 times a second, through a KitProg (or the Teensy firmware).</div></li>
+<li><b class="n">2</b><div><b>Zero:</b> a 2-second hands-off reading is subtracted, so &ldquo;nothing on it&rdquo; reads 0.</div></li>
+<li><b class="n">3</b><div><b>Calibration model</b> turns the 12 changes into Fx, Fy, Fz (N) and Mx, My, Mz (N&middot;m). This is the only step that differs per coin.</div></li>
+<li><b class="n">4</b><div><b>Smoothing</b> over ~0.2 s, then the arrows are redrawn about 10&ndash;15 times a second.</div></li>
+</ul>
+<table class="stack"><thead><tr><th>Calibration available</th><th>What the arrows mean</th><th>Status</th></tr></thead><tbody>
+<tr><td>Generic CFT24 model (from the original repo)</td><td>Rough direction only. Not made for our coins: values wrong, axes partly mixed.</td><td class="status done">Usable now, labelled &ldquo;UNCALIBRATED&rdquo;</td></tr>
+<tr><td>Push-down factor (one known weight)</td><td>Fz only, correct to within tens of %; other arrows off.</td><td class="status done">Script ready</td></tr>
+<tr><td>Own model per coin, trained against the Bota Mini</td><td>All six values in real units.</td><td class="status wait">Needs the Bota recording set-up</td></tr>
+</tbody></table>
+<p>The view loads whichever model file it is given, so when a coin&rsquo;s Bota calibration exists, it plugs straight in without changing the display.</p>
+
+<h2>Conventions</h2>
+<ul>
+<li><b>Axes:</b> +X is the direction marked on the coin; +Y is +X turned 90&deg; counter-clockwise, looking down at the top; +Z points out of the top face.</li>
+<li><b>Arrows show the force applied to the coin</b>: pressing down draws the blue arrow pointing down into the coin; pulling the top away draws it pointing up.</li>
+<li><b>Twists</b> follow the right-hand rule: thumb along the axis, fingers show the rotation.</li>
+<li><b>Scale:</b> arrow lengths are fixed to a set range (default about 10 N for forces and 0.2 N&middot;m for torques) so they don&rsquo;t jump around, and can be changed when starting.</li>
+</ul>
+
+<h2>Build steps</h2>
+<table class="stack"><thead><tr><th>Step</th><th>What</th><th>Status</th></tr></thead><tbody>
+<tr><td>1</td><td>Arrow view in Python (matplotlib 3D), reading a coin on a KitProg, with the CFT24 model as a stand-in</td><td class="status done">First version built (<code>coinft_arrows.py</code>); runs on a coin, awaiting feedback</td></tr>
+<tr><td>2</td><td>Teensy option for the same view</td><td class="status next">After step 1</td></tr>
+<tr><td>3</td><td>Recording set-up with the Bota Mini as reference, and time-alignment of the two sensors</td><td class="status wait">Needs the Bota&rsquo;s connection details</td></tr>
+<tr><td>4</td><td>Train a model for each coin; the arrow view then shows real units</td><td class="status wait">After step 3</td></tr>
+</tbody></table>
+<p class="mute">The earlier 3D surface view stays available as a diagnostic: it shows the 12 raw channels without any calibration, which helps check a coin is working.</p>
+
+<h2>Not in scope</h2>
+<ul>
+<li>Showing several separate contact points. The coin measures the total force and twist, so two presses at once show as one combined arrow.</li>
+<li>Showing where on the coin it is pressed (possible later from the torques, once calibrated).</li>
+</ul>
+
+<h2>Open questions</h2>
+<ol class="q">
+<li>Should each force arrow be drawn from the centre, or should the force also be drawn as one combined 3D arrow?</li>
+<li>Is the shear arrow drawn on top of the coin enough, or should it start where the force is applied?</li>
+<li>What force and torque range should the arrows be scaled to for the demo?</li>
+<li>How does the Bota Mini connect: USB/serial or EtherCAT? Is the coin mounted directly on it?</li>
+<li>Will the demo run on a KitProg, a Teensy, or both?</li>
+</ol>
+</main></body></html>

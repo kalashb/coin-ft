@@ -17,3 +17,4 @@ env/
 .DS_Store
 # Local notes for Claude sessions, not part of the project
 *.html
+!docs/arrow_view_plan.html

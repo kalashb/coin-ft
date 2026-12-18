@@ -74,4 +74,4 @@ These only add operator prompts. Readings and calculations are unchanged.
 | `visualization/visualize_coinfts.py` | Prints **HANDS OFF** while zeroing and **APPLY LOAD NOW** when it's done. |
 | `visualization/visualize_coinft_with_reference_sensor.py` | Same prompts, plus a plot title that is red while zeroing and turns green when you can load. The 1500-sample zero count is now a named constant. |
 | `calibration/coinft_data_collection.py` | Prompts for each stage: hands off, apply load (with a countdown), stop. It now waits until the zero samples have arrived before asking for load, and warns if too few arrived. |
-| `.gitignore` | Also ignores `*.html` (local notes). |
+| `.gitignore` | Also ignores `*.html` (local notes), except `docs/arrow_view_plan.html`, the plan for `coinft_arrows.py`. |

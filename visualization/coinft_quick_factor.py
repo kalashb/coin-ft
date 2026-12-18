@@ -10,7 +10,7 @@ Setup: coin flat on a hard surface (taped down), weight placed at the centre on 
 
 Usage:
   python coinft_quick_factor.py --port /dev/ttyACM0 --grams 100 --unit A
-  python coinft_quick_factor.py --port COM6 --link teensy --grams 50 --unit boss
+  python coinft_quick_factor.py --port COM6 --link teensy --grams 50 --unit B
 Each result is added to quick_factors.json (next to this script) so units can be compared.
 """
 import argparse
