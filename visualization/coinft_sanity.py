@@ -28,6 +28,7 @@ Loads
 
 Usage:
   ./run.sh visualization/coinft_sanity.py --session coinA_sanity
+  ./run.sh visualization/coinft_sanity.py --session coinA_quick --quick                 # ~5 min try-out
   ./run.sh visualization/coinft_sanity.py --session coinA_sanity --only press,twist     # some checks
   ./run.sh visualization/coinft_sanity.py --report coinA_sanity                         # page only
 Saves data/sanity/<session>.json and data/sanity/<session>.html (copy the page to docs/ to share).
@@ -51,6 +52,13 @@ from coinft_grid_session import (GET_ON_S, LOAD_S, MAX_DRIFT, SETTLE_S, EMPTY_S,
 SANITY_DIR = os.path.join(HERE, '..', 'data', 'sanity')
 REPEATS = 3
 LONG_S = 300.0
+PRESS_DEFAULT, HAND_DEFAULT = '50,100,150', ['light', 'firm']
+
+
+def set_quick():
+    """--quick: one repeat, one level, 30 s long recordings (~5 min). A try-out, not a full check."""
+    global REPEATS, LONG_S, PRESS_DEFAULT, HAND_DEFAULT
+    REPEATS, LONG_S, PRESS_DEFAULT, HAND_DEFAULT = 1, 30.0, '100', ['firm']
 BIN_S = 0.1                     # long recordings are kept as 0.1 s averages
 CONST_GRAMS = 100.0
 
@@ -159,10 +167,10 @@ class Session:
     def long(self, kind):
         if kind == 'constant':
             self.ask(f"CONSTANT LOAD: put {CONST_GRAMS:g} g on the centre, let go, hands away, then Enter.\n"
-                     f"It records {LONG_S / 60:.0f} min. Do not touch the bench.")
+                     f"It records {LONG_S:.0f} s. Do not touch the bench.")
         else:
             self.ask(f"EMPTY: nothing on the coin, hands away, then Enter.\n"
-                     f"It records {LONG_S / 60:.0f} min. Do not touch the bench.")
+                     f"It records {LONG_S:.0f} s. Do not touch the bench.")
         time.sleep(SETTLE_S)
         t0, last, bins = time.time(), time.time(), []
         acc = []
@@ -200,11 +208,12 @@ class Session:
                 plan = sess['plan'].get(mode)
                 if plan is None:
                     if mode == 'press':
-                        txt = self.ask("PRESS uses known weights at the centre. Which? (Enter = 50,100,150)")
-                        plan = [float(g) for g in (txt.strip() or '50,100,150').split(',')]
+                        txt = self.ask(f"PRESS uses known weights at the centre. Which? (Enter = {PRESS_DEFAULT})")
+                        plan = [float(g) for g in (txt.strip() or PRESS_DEFAULT).split(',')]
                     else:
-                        txt = self.ask(f"{mode.upper()}: weights (type grams, e.g. 50,100) or by hand (Enter = light, firm)?")
-                        plan = [float(g) for g in txt.split(',')] if txt.strip() else ['light', 'firm']
+                        txt = self.ask(f"{mode.upper()}: weights (type grams, e.g. 50,100) or by hand "
+                                       f"(Enter = {', '.join(HAND_DEFAULT)})?")
+                        plan = [float(g) for g in txt.split(',')] if txt.strip() else list(HAND_DEFAULT)
                     sess['plan'][mode] = plan
                     save(sess)
                 todo = [(L, lev, rep) for rep in range(1, REPEATS + 1) for lev in plan for L in keys
@@ -385,7 +394,8 @@ def analyze(sess, model_name):
             good = lv['firm'] > lv['light']
             ok = ok and good
             notes.append(f"{k}: firm {lv['firm']} vs light {lv['light']}{'' if good else ' (NOT bigger)'}")
-    add(5, 'Magnitude', ('pass' if ok else 'check') if notes else 'not run', '; '.join(notes))
+    add(5, 'Magnitude', ('pass' if ok else 'check') if notes else 'not run',
+        '; '.join(notes) or 'needs two or more load sizes (the full run, or --quick with weights 50,100)')
 
     # 6: empty
     E = sess['long'].get('empty')
@@ -425,7 +435,7 @@ def analyze(sess, model_name):
         pat_end = tr[t >= t[-1] - 4].mean(0)
         res['constant'] = {'t': t[::10].round(1).tolist(), 'size': size[::10].round(1).tolist(),
                            'creep_pct': round(creep, 2), 'pattern_keep': round(cos(pat_start, pat_end), 4)}
-        d = f"reading {s10:.0f} -> {s_end:.0f} counts over {t[-1] / 60:.0f} min ({creep:+.1f}%); " \
+        d = f"reading {s10:.0f} -> {s_end:.0f} counts over {t[-1]:.0f} s ({creep:+.1f}%); " \
             f"pattern stays {cos(pat_start, pat_end) * 100:.1f}% the same"
         ok = abs(creep) <= T['constant_creep_pct']
         if W is not None:
@@ -487,7 +497,8 @@ const tipOff = () => tip.style.display = 'none';
 const GROUPS = [[0,1,8],[2,3,9],[4,5,10],[6,7,11]], COL = ['#2563eb','#e07a10','#15803d','#9333ea'];
 const ORDER = GROUPS.flat(), colorOf = c => COL[GROUPS.findIndex(g => g.includes(c))];
 $('title').textContent = `CoinFT sanity check: ${D.session}`;
-$('sub').textContent = `started ${D.started} · ${D.n_loads} loads` + (D.res.model ? ` · model ${D.res.model}` : '');
+$('sub').textContent = (D.quick ? 'QUICK TRY-OUT (1 repeat, 1 level, 30 s recordings) – not a full check · ' : '') +
+  `started ${D.started} · ${D.n_loads} loads` + (D.res.model ? ` · model ${D.res.model}` : '');
 const T = $('checks');
 D.res.checks.forEach(c => { const r = T.insertRow();
   const cls = c.status === 'pass' ? 'pass' : c.status === 'check' ? 'check' : 'notrun';
@@ -540,7 +551,8 @@ function trace(title, note, t, series, unit) {
   const X = v => L + v / tm * (W - L - 10), Y = v => H - B - (v - lo) / (hi - lo) * (H - B - 10);
   el('line', { x1: L, x2: W - 10, y1: Y(0), y2: Y(0), stroke: '#c8ced6' }, s);
   for (let k = 0; k <= 5; k++) { const v = lo + (hi - lo) * k / 5; el('text', { x: L - 6, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 11, fill: '#5b6472' }, s).textContent = v.toFixed(v > 50 ? 0 : 1); }
-  for (let m = 0; m <= tm / 60; m++) el('text', { x: X(m * 60), y: H - 10, 'text-anchor': 'middle', 'font-size': 11, fill: '#5b6472' }, s).textContent = m + ' min';
+  const step = tm > 120 ? 60 : 10;
+  for (let v = 0; v <= tm; v += step) el('text', { x: X(v), y: H - 10, 'text-anchor': 'middle', 'font-size': 11, fill: '#5b6472' }, s).textContent = step === 60 ? v / 60 + ' min' : v + ' s';
   series.forEach(x => el('polyline', { points: x.y.map((v, i) => `${X(t[i])},${Y(v)}`).join(' '), fill: 'none', stroke: x.c, 'stroke-width': 2 }, s));
   P.appendChild(s);
   const lg = document.createElement('div'); lg.className = 'note';
@@ -548,11 +560,11 @@ function trace(title, note, t, series, unit) {
   $('long').appendChild(box);
 }
 if (D.res.empty) { const e = D.res.empty;
-  trace('Empty, 5 min', `raw drift ${e.rate} counts/s per channel`, e.t,
+  trace(`Empty, ${Math.round(Math.max(...e.t))} s`, `raw drift ${e.rate} counts/s per channel`, e.t,
         [{ name: 'raw (zero taken once)', y: e.raw, c: '#c1121f' }, { name: 'with the live views\' zero tracking', y: e.tracked, c: '#1d7a3a' }],
         'mean change per channel, counts'); }
 if (D.res.constant) { const c = D.res.constant;
-  trace(`Constant ${D.const_grams} g, 5 min`, `creep ${c.creep_pct}%`, c.t, [{ name: 'size of the reading', y: c.size, c: '#0b4f8a' }], 'sum of |changes|, counts'); }
+  trace(`Constant ${D.const_grams} g, ${Math.round(Math.max(...c.t))} s`, `creep ${c.creep_pct}%`, c.t, [{ name: 'size of the reading', y: c.size, c: '#0b4f8a' }], 'sum of |changes|, counts'); }
 </script></body></html>
 '''
 
@@ -563,6 +575,7 @@ def report(name, model):
     for c in res['checks']:
         print(f" {c['n']}. {c['name']:42} {c['status'].upper():8} {c['detail']}")
     data = {'session': name, 'started': sess.get('started', ''), 'n_loads': len(sess['loads']), 'res': res,
+            'quick': bool(sess.get('quick')),
             'const_grams': CONST_GRAMS}
     out = path(name, 'html')
     open(out, 'w').write(PAGE.replace('/*DATA*/null', json.dumps(data)))
@@ -572,6 +585,8 @@ def report(name, model):
 def main():
     ap = argparse.ArgumentParser(description="Guided full sanity check of a CoinFT.")
     ap.add_argument('--session', help="Session name, e.g. coinA_sanity (reuse it to continue)")
+    ap.add_argument('--quick', action='store_true',
+                    help="~5 min try-out: 1 repeat, 1 level, 30 s empty/constant recordings")
     ap.add_argument('--only', help=f"Some checks only, comma-separated from: {', '.join(MODES)}")
     ap.add_argument('--report', metavar='SESSION', help="Only make the report page")
     ap.add_argument('--model', default='coinA', help="Linear model for the constant-load check (default coinA)")
@@ -585,7 +600,13 @@ def main():
     if only and set(only) - set(MODES):
         ap.error(f"--only takes: {', '.join(MODES)}")
     sess = (json.load(open(path(args.session))) if os.path.exists(path(args.session)) else
-            {'session': args.session, 'started': time.strftime('%Y-%m-%d %H:%M:%S'), 'plan': {}, 'loads': [], 'long': {}})
+            {'session': args.session, 'started': time.strftime('%Y-%m-%d %H:%M:%S'), 'plan': {}, 'loads': [], 'long': {},
+             'quick': args.quick})
+    if sess.get('quick') != args.quick:
+        sys.exit(f"Session '{args.session}' was started {'with' if sess.get('quick') else 'without'} --quick. "
+                 f"Use the same, or another --session name.")
+    if args.quick:
+        set_quick()
     print("Answer the prompts HERE in the terminal; the window shows the 12 channels live.\n"
           "The sensor should have been powered for a few minutes (it drifts fast right after power-up).")
     sensor = open_sensor(args.port or find_port(), auto_port=args.port is None)
