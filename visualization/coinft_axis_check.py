@@ -46,8 +46,13 @@ SCRIPT_DIR     = os.path.dirname(os.path.abspath(__file__))
 CONFIG_DIR     = os.path.join(SCRIPT_DIR, '..', 'hardware_configs')
 DEFAULT_SENSOR = 'CFT24'
 
-SKIP_SAMPLES   = 20         # Ignore the start-up transient
+SKIP_SAMPLES   = 1000       # ~5 s at 200 Hz: let the start-up drift settle before taring (it is fastest
+                            # right after the stream starts; taring on it locks onto a moving baseline)
 ZERO_SECONDS   = 2.0        # How long to average for the zero offset
+TRACK_TC_S     = 20.0       # Zero tracking (live views only): time constant for following slow drift
+TRACK_WINDOW   = 100        # packets (~0.5 s) checked for "small and steady" before the zero is moved
+TRACK_SMALL    = 8.0        # ... every channel's change within this many noise-std of zero
+TRACK_STEADY   = 3.0        # ... and its spread within this many noise-std
 SMOOTH_WINDOW  = 10         # Moving-average window for display
 PLOT_SECONDS   = 10.0
 RELAX_SECONDS  = 5.0        # Rest between steps; the next instruction is shown during this time
@@ -131,8 +136,12 @@ def load_model(sensor):
 class CoinFT:
     """Reads packets in a background thread and runs the model on each one."""
 
-    def __init__(self, port, predict, auto_port=True):
+    def __init__(self, port, predict, auto_port=True, track_zero=False):
+        """track_zero: after taring, let the zero follow slow drift (TRACK_TC_S) while the load is small
+        and steady. For live views; measurement scripts cancel drift themselves and leave it off."""
         self.port = port
+        self.track_zero = track_zero
+        self._recent = deque(maxlen=TRACK_WINDOW)
         self.auto_port = auto_port      # re-detect the KitProg after a disconnect (its name can change)
         self.ser, self.packet_size = open_coinft(port)
         self.predict = predict
@@ -166,8 +175,10 @@ class CoinFT:
             self.ser.close()
 
     def zero_progress(self):
+        """0..1 over the warm-up wait (SKIP_SAMPLES) and the zero average together."""
         target = ZERO_SECONDS * self.rate_estimate()
-        return min(1.0, len(self.zero_samples) / max(target, 1))
+        done = min(self.count, SKIP_SAMPLES) + len(self.zero_samples)
+        return min(1.0, done / max(SKIP_SAMPLES + target, 1))
 
     def rate_estimate(self):
         return 200.0   # Hz; measured on the KitProg link, only used for the progress bar
@@ -211,6 +222,16 @@ class CoinFT:
             print(f"!! Reconnected on {port}. If readings look shifted, rerun to re-zero.", flush=True)
             return
 
+    def _track(self, delta):
+        """Moves the zero a little toward the reading when nothing is pressing (small and steady)."""
+        self._recent.append(delta)
+        if len(self._recent) < TRACK_WINDOW:
+            return
+        R = np.asarray(self._recent)
+        if (np.abs(R.mean(axis=0)) < TRACK_SMALL * self.noise_std).all() and \
+           (R.std(axis=0) < TRACK_STEADY * self.noise_std).all():
+            self.offset = self.offset + delta / (TRACK_TC_S * self.rate_estimate())
+
     def _read_packets(self):
         while self.running:
             if self.ser.read(1) != b'\x02':
@@ -226,6 +247,8 @@ class CoinFT:
                 self.zero_samples.append(raw)
                 continue
             delta = raw - self.offset
+            if self.track_zero:
+                self._track(delta)
             ft = self.predict(delta) - self.ft_zero
             row = (time.time(), ft, delta)
             with self.lock:
@@ -355,7 +378,7 @@ def main():
     print(f"Model: {os.path.relpath(model_path)}")
     print(f"Port:  {port}")
 
-    sensor = CoinFT(port, predict, auto_port=args.port is None)
+    sensor = CoinFT(port, predict, auto_port=args.port is None, track_zero=True)
     print(f"CoinFT replied: {sensor.num_ch} channels")
     sensor.start()
 

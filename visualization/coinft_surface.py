@@ -159,10 +159,11 @@ def rezero(sensor, seconds=0.5):
         sensor.offset = sensor.offset + D.mean(axis=0)
         with sensor.lock:
             sensor.history.clear()
+            sensor._recent.clear()          # zero tracking restarts from the new zero
 
 
 def open_sensor(port, auto_port):
-    sensor = CoinFT(port, lambda d: np.zeros(6, dtype=np.float32), auto_port=auto_port)
+    sensor = CoinFT(port, lambda d: np.zeros(6, dtype=np.float32), auto_port=auto_port, track_zero=True)
     sensor.start()
     banner("HANDS OFF - zeroing the CoinFT. Do not touch it.")
     t0 = time.time()

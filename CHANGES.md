@@ -68,6 +68,25 @@ its force and torque values are only approximate on ours.
 
 Recordings and figures go to `data/`, which git ignores, except the grid and twist session files in `data/grid_sessions/*.json` (`coinA_tweezers.json`, `coinA_twist.json`). Those are kept so models and pages can be rebuilt anywhere.
 
+## Drift and zeroing (fixed in the shared reader)
+
+Right after it starts streaming, a CoinFT's channels all drift upward together: fast in the first
+seconds, then about 0.3 counts/s even with nothing touching it. Taring once at the very start locks
+onto a moving baseline, so the views showed a steady "press" across the whole coin with no load.
+The original `visualize_coinfts.py` has the same problem (it tares on its first samples and never
+updates the zero); it is left unchanged here.
+
+The shared reader in `coinft_axis_check.py` (used by every script in this fork) now:
+
+- waits 1,000 samples (about 5 s) before taring, so the start-up jump is over;
+- in the **live views** (`coinft_arrows.py`, `coinft_surface.py`, `coinft_axis_check.py`), lets the zero
+  follow slow drift (20 s time constant), but only while the reading is small and steady, so a press
+  is not absorbed. A slow drift of 0.3 counts/s then sits about 6 counts per channel above zero;
+  press z (hands off) to re-zero exactly.
+
+The **measurement scripts** (grid and twist sessions, scale, repeat test) do not track the zero: they
+already cancel drift by averaging the empty readings before and after each press.
+
 ## Changes to the original files
 
 These only add operator prompts. Readings and calculations are unchanged.
