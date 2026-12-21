@@ -24,3 +24,6 @@ env/
 !data/grid_sessions/
 data/grid_sessions/*
 !data/grid_sessions/*.json
+!data/sanity/
+data/sanity/*
+!data/sanity/*.json
