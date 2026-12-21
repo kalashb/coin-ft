@@ -255,10 +255,11 @@ def linear_info(model):
 
 def mode_live(args):
     info = None if args.fake else linear_info(args.model)
+    full = bool(info and info.get('sanity_session'))  # a full model from the sanity check (coinft_sanity_fit.py)
     if args.force_range is None:     # relative units: an average press is 1.0, so 2.5 fills the arrow
-        args.force_range = 2.5 if info and not info.get('force_is_newtons') else 10.0
+        args.force_range = 2.0 if full else 2.5 if info and not info.get('force_is_newtons') else 10.0
     if args.torque_range is None:    # relative: an average press 10 mm off centre = 0.01 u·m
-        args.torque_range = 0.01 if info and not info.get('force_is_newtons') else 0.03
+        args.torque_range = 0.01 if info and (full or not info.get('force_is_newtons')) else 0.03
     fr, tr = args.force_range, args.torque_range
     if args.fake:
         sensor = FakeSensor(fr, tr)
@@ -271,7 +272,15 @@ def mode_live(args):
         warn = args.model == DEFAULT_SENSOR
         calib = (f"UNCALIBRATED - generic {DEFAULT_SENSOR} model, not this coin's: direction and rough size only"
                  if warn else f"model: {args.model}")
-        if info:
+        if full:
+            shear_how = 'RELATIVE (1 = firm hand shear)' if info.get('shear_unit') else 'newtons'
+            nc = info.get('not_calibrated', [])
+            calib = (f"{args.model}: this coin's own fit (sanity check {info['sanity_session']}). "
+                     f"Push in newtons; press point; shear {shear_how}; twist RELATIVE (1 = firm twist)."
+                     + (f"\nNOT calibrated, shown as 0: {', '.join(nc)}." if nc else "")
+                     + (" Fitted from a QUICK session - a try-out only." if info.get('quick_session') else ""))
+            warn = bool(nc) or bool(info.get('quick_session'))
+        elif info:
             e = info.get('test_press_point_error_mm', {})
             calib = (f"{args.model}: this coin's own fit. Push and press point"
                      + (" and twist" if info.get('mz_unit') else "") + " calibrated "
@@ -299,9 +308,15 @@ def mode_live(args):
     mz_rel = bool(info and info.get('mz_unit'))       # twist in its own relative units
     if mz_rel:
         units = units[:5] + ['tw']
+    shear_rel = bool(info and info.get('shear_unit'))  # shear in its own relative units
+    sunit = 'sh' if shear_rel else funit
+    if shear_rel:
+        units = ['sh', 'sh'] + units[2:]
+    sr = args.shear_range if args.shear_range else (1.5 if shear_rel else fr)
     tr_mz = args.twist_range if args.twist_range else (1.5 if mz_rel else tr)
     fig.text(0.02, 0.10, f"Full-length arrow = {fr:g} {funit}\nFull arc (300°) = {tr:g} {units[3]}"
-             + (f", twist {tr_mz:g} tw (1 = average twist)" if mz_rel else "") + "\n"
+             + (f"\nShear arrow full = {sr:g} sh (1 = firm hand shear)" if shear_rel else "")
+             + (f", twist {tr_mz:g} tw (1 = {'firm' if full else 'average'} twist)" if mz_rel else "") + "\n"
                          "Arrows show the force applied to the coin\nr = record, z = re-zero, q = quit",
              fontsize=9, color='#4a5160', va='bottom')
     readout = [fig.text(0.02, 0.80 - 0.065 * i, "", fontsize=15, family='monospace',
@@ -339,8 +354,9 @@ def mode_live(args):
         drawn.clear()
         ft = recent_ft(sensor, SMOOTH_SECONDS)
         k = FULL_ARROW / fr
-        clip = lambda v: float(np.clip(v * k, -FULL_ARROW * 1.2, FULL_ARROW * 1.2))
-        fx, fy, fz = (clip(v) for v in ft[:3])
+        clip = lambda v, kk=k: float(np.clip(v * kk, -FULL_ARROW * 1.2, FULL_ARROW * 1.2))
+        ks = FULL_ARROW / sr                       # shear has its own scale when it is relative
+        fx, fy, fz = clip(ft[0], ks), clip(ft[1], ks), clip(ft[2])
         o = np.zeros(3)
         p = press_point(ft) if args.press_point else None
         start = o if p is None else p
@@ -353,7 +369,7 @@ def mode_live(args):
             if np.linalg.norm(vec) > 0.04:
                 arrow(o, vec, COLORS[name], 3)
         # The total force: one 3D arrow ending at the press point, as if pushing on it
-        total = np.array([fx, fy, fz])
+        total = np.array([0.0, 0.0, fz] if shear_rel else [fx, fy, fz])   # can't add sh to N
         if np.linalg.norm(total) > 0.04:
             arrow(start - total, total, COLORS['F'], 5, head=0.15)
         # Twists: Mz circles above the coin; Mx and My circle the +X and +Y edges
@@ -370,8 +386,9 @@ def mode_live(args):
         sh = np.hypot(*ft[:2])
         # The direction of a tiny shear is just noise or offset, so it is only shown for a real push
         where = f"at {np.degrees(np.arctan2(ft[1], ft[0])):+5.0f}° from +X" if sh >= MIN_SHEAR_FOR_ANGLE else ""
-        shear_txt.set_text(f"shear {sh:7.3f} {funit}  {where}")
-        total_txt.set_text(f"total {np.linalg.norm(ft[:3]):7.3f} {funit}")
+        shear_txt.set_text(f"shear {sh:7.3f} {sunit}  {where}")
+        total_txt.set_text(f"push  {-ft[2]:7.3f} {funit}" if shear_rel else
+                           f"total {np.linalg.norm(ft[:3]):7.3f} {funit}")
         if args.press_point:
             point_txt.set_text("press point: centre (too light to tell)" if p is None else
                                f"press point: x {p[0] * COIN_RADIUS_M * 1000:+.1f} mm, "
@@ -401,6 +418,8 @@ def main():
                     help="Force drawn as a full-length arrow (default 10 N; 2.5 for a relative-size model)")
     ap.add_argument('--torque-range', type=float, default=None,
                     help="Torque drawn as a full arc (default 0.03 N m; 0.01 for a relative-size model)")
+    ap.add_argument('--shear-range', type=float, default=None,
+                    help="Shear drawn as a full arrow, for a model with relative shear (default 1.5)")
     ap.add_argument('--twist-range', type=float, default=None,
                     help="Twist (Mz) drawn as a full arc, for a model with relative twist (default 1.5)")
     ap.add_argument('--press-point', action='store_true',

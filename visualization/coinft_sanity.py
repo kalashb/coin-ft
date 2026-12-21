@@ -179,8 +179,11 @@ class Session:
 
     # ---- a 5 minute recording ----
     def long(self, kind):
+        z_before = None
         if kind == 'constant':
-            self.ask(f"CONSTANT LOAD: put {CONST_GRAMS:g} g on the centre, let go, hands away, then Enter.\n"
+            self.ask("CONSTANT LOAD, step 1: nothing on the coin, hands off, then Enter (empty reading).")
+            z_before = self.empty()
+            self.ask(f"CONSTANT LOAD, step 2: put {CONST_GRAMS:g} g on the centre, let go, hands away, then Enter.\n"
                      f"It records {LONG_S:.0f} s. Do not touch the bench.")
         else:
             self.ask(f"EMPTY: nothing on the coin, hands away, then Enter.\n"
@@ -199,9 +202,13 @@ class Session:
             self.say(f"{kind.upper()} - recording, {left:4.0f} s left, do not touch", 'red' if kind == 'empty' else 'green')
             if not self.s.connected:
                 raise RuntimeError("USB disconnected during the recording")
+        z_after = None
         if kind == 'constant':
-            self.ask("Done. Take the weight off, then Enter.")
+            self.ask("Done. Take the weight off, hands off, then Enter (empty reading).")
+            z_after = self.empty()
         rec = {'bin_s': BIN_S, 'trace': np.round(np.array(bins), 2).tolist(),
+               'empty_before': None if z_before is None else np.round(z_before, 2).tolist(),
+               'empty_after': None if z_after is None else np.round(z_after, 2).tolist(),
                'noise': np.round(self.s.noise_std, 2).tolist(), 'time': time.strftime('%Y-%m-%d %H:%M:%S')}
         print(f"  saved {len(bins)} samples ({len(bins) * BIN_S:.0f} s)")
         return rec
@@ -423,6 +430,8 @@ def analyze(sess, model_name):
     if E:
         tr, noise, bs = np.array(E['trace']), np.array(E['noise']), E['bin_s']
         t = np.arange(len(tr)) * bs
+        start_offset = float(tr[t < 2].mean())          # built up between the script's zero and the recording
+        tr = tr - tr[t < 2].mean(axis=0)                # judge the recording against its own first 2 s
         rate = float(np.polyfit(t, tr.mean(1), 1)[0])
         trk = track_offline(tr, noise, bs)
         ref = L['press']['levels'] if 'press' in L else []
@@ -434,11 +443,14 @@ def analyze(sess, model_name):
                         'false_raw': round(false_raw), 'false_trk': round(false_trk), 'ref100': ref100}
         ok = abs(rate) <= T['empty_drift_counts_per_s']
         d = f"raw drift {rate:+.2f} counts/s per channel ({rate * 60:+.0f}/min)"
+        res['empty']['start_offset'] = round(start_offset, 1)
         if ref100:
             share = false_trk / ref100
             ok = ok and share <= T['empty_false_press']
             d += (f"; biggest false reading with live-view tracking = {share * 100:.1f}% of a 100 g press "
                   f"(raw, untracked: {false_raw / ref100 * 100:.0f}%)")
+        d += (f"; measured from the start of the recording (before it began, the reading had already moved "
+              f"{start_offset:+.0f} counts/channel since the script's zero - start-up drift)")
         add(6, 'Empty: no false load, no drift', 'pass' if ok else 'check', d)
     else:
         add(6, 'Empty: no false load, no drift', 'not run', '')
@@ -448,6 +460,10 @@ def analyze(sess, model_name):
     if Cn:
         tr, bs = np.array(Cn['trace']), Cn['bin_s']
         t = np.arange(len(tr)) * bs
+        have_empties = Cn.get('empty_before') is not None and Cn.get('empty_after') is not None
+        if have_empties:            # remove drift: straight line between the empty readings before and after
+            zb, za = np.array(Cn['empty_before']), np.array(Cn['empty_after'])
+            tr = tr - (zb + np.outer(t / max(t[-1], 1e-9), za - zb))
         size = np.abs(tr).sum(1)
         s10 = float(size[(t >= 8) & (t < 12)].mean())
         s_end = float(size[t >= t[-1] - 4].mean())
@@ -458,6 +474,10 @@ def analyze(sess, model_name):
                            'creep_pct': round(creep, 2), 'pattern_keep': round(cos(pat_start, pat_end), 4)}
         d = f"reading {s10:.0f} -> {s_end:.0f} counts over {t[-1]:.0f} s ({creep:+.1f}%); " \
             f"pattern stays {cos(pat_start, pat_end) * 100:.1f}% the same"
+        if have_empties:
+            d += f"; drift removed using empty readings before and after (they differ by {np.abs(za - zb).mean():.0f} counts/channel)"
+        else:
+            d += "; NO empty readings around it (older session), so this mixes creep with drift"
         ok = abs(creep) <= T['constant_creep_pct']
         if W is not None:
             ft = tr @ W.T
@@ -601,6 +621,9 @@ def report(name, model):
     out = path(name, 'html')
     open(out, 'w').write(PAGE.replace('/*DATA*/null', json.dumps(data)))
     print(f"Page: {os.path.relpath(out)}   (copy to docs/ to share)")
+    print(f"Next, the arrow view's model from this run:\n"
+          f"  ./run.sh visualization/coinft_sanity_fit.py {name} --name coinA_full\n"
+          f"  ./run.sh visualization/coinft_arrows.py --model coinA_full --press-point")
 
 
 def main():
