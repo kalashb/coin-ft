@@ -101,6 +101,20 @@ def save(sess):
 # =========================
 # Guided session
 # =========================
+def parse_plan(txt, hand_ok):
+    """'50,100' -> [50.0, 100.0]; 'firm' / 'light, firm' -> ['firm'] / ['light', 'firm']; anything else -> None."""
+    plan = []
+    for tok in (t.strip().lower().rstrip('g').strip() for t in txt.split(',') if t.strip()):
+        if hand_ok and tok in ('light', 'firm'):
+            plan.append(tok)
+        else:
+            try:
+                plan.append(float(tok))
+            except ValueError:
+                return None
+    return plan or None
+
+
 class Session:
     def __init__(self, sensor, sess, only):
         self.s, self.sess, self.only = sensor, sess, only
@@ -206,14 +220,17 @@ class Session:
                     continue
                 keys = [L for L in LOADS if L[1] == mode]
                 plan = sess['plan'].get(mode)
-                if plan is None:
+                while plan is None:
                     if mode == 'press':
                         txt = self.ask(f"PRESS uses known weights at the centre. Which? (Enter = {PRESS_DEFAULT})")
-                        plan = [float(g) for g in (txt.strip() or PRESS_DEFAULT).split(',')]
+                        plan = parse_plan(txt or PRESS_DEFAULT, hand_ok=False)
                     else:
-                        txt = self.ask(f"{mode.upper()}: weights (type grams, e.g. 50,100) or by hand "
-                                       f"(Enter = {', '.join(HAND_DEFAULT)})?")
-                        plan = [float(g) for g in txt.split(',')] if txt.strip() else list(HAND_DEFAULT)
+                        txt = self.ask(f"{mode.upper()}: weights in grams (e.g. 50,100) or by hand "
+                                       f"(light, firm or both; Enter = {', '.join(HAND_DEFAULT)})?")
+                        plan = parse_plan(txt, hand_ok=True) if txt.strip() else list(HAND_DEFAULT)
+                    if plan is None:
+                        print("  Didn't understand that - type grams like 50,100" +
+                              (", or light / firm / light,firm, or just Enter." if mode != 'press' else ", or just Enter."))
                     sess['plan'][mode] = plan
                     save(sess)
                 todo = [(L, lev, rep) for rep in range(1, REPEATS + 1) for lev in plan for L in keys
@@ -235,6 +252,10 @@ class Session:
             self.say("Stopped - progress is saved; rerun the same command to continue.")
         except RuntimeError as e:
             self.say(f"Stopped: {e}. Progress is saved; rerun to continue.")
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            self.say(f"Stopped by an error ({e.__class__.__name__}). Progress is saved; rerun to continue.")
         self.done = True
 
 
