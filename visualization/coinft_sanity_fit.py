@@ -56,7 +56,7 @@ def ridge(X, y, lam=LAMBDA):
 
 def load_sanity(name, max_drift):
     s = json.load(open(os.path.join(SANITY_DIR, f'{name}.json')))
-    rows = [r for r in s['loads'] if r['drift'] <= max_drift]
+    rows = [r for r in s['loads'] if r['drift'] <= max_drift and not r.get('flagged')]   # flagged = bad tries
     return s, rows, len(s['loads']) - len(rows)
 
 

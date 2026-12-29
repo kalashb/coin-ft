@@ -25,6 +25,9 @@ Loads
   Each mode asks once: weights (type the grams, e.g. 50,100) or by hand (Enter: light, then firm).
   Every load is  empty -> load -> empty  (drift cancels). A load that drifts or barely registers is
   offered a redo on the spot. Progress is saved after each load; rerun the same command to continue.
+  Hand loads are hands-free: a countdown (with a beep) starts each one, no Enter, and a bad one is
+  redone by itself up to 3 tries, then kept and flagged. --enter brings back the Enter prompts.
+  Keys typed by accident are thrown away before every question.
 
 Usage:
   ./run.sh visualization/coinft_sanity.py --session coinA_sanity
@@ -60,6 +63,9 @@ def set_quick():
     global REPEATS, LONG_S, PRESS_DEFAULT, HAND_DEFAULT
     REPEATS, LONG_S, PRESS_DEFAULT, HAND_DEFAULT = 1, 30.0, '100', ['firm']
 BIN_S = 0.1                     # long recordings are kept as 0.1 s averages
+HANDS_FREE = True               # hand loads run on a countdown, no Enter (both hands stay on the coin)
+READY_S = 4                     # hands-free: countdown before each hand load
+AUTO_TRIES = 3                  # hands-free: a bad load is redone by itself up to this many tries, then kept and flagged
 CONST_GRAMS = 100.0
 
 # (key, mode, direction, what to do, how to do it by hand)
@@ -115,6 +121,15 @@ def parse_plan(txt, hand_ok):
     return plan or None
 
 
+def flush_keys():
+    """Throws away keys typed into the terminal but not yet read."""
+    try:
+        import termios
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except Exception:
+        pass
+
+
 class Session:
     def __init__(self, sensor, sess, only):
         self.s, self.sess, self.only = sensor, sess, only
@@ -122,7 +137,15 @@ class Session:
 
     def ask(self, msg):
         self.status = msg.splitlines()[-1]
+        flush_keys()                    # drop keys pressed by accident (an elbow) before the question
         return input(f"\n{msg}\n  > ")
+
+    def countdown(self, what):
+        """Hands-free start of a hand load: shows what is next and counts down, no Enter."""
+        for k in range(READY_S, 0, -1):
+            self.say(f"NEXT: {what}  -  get ready {k}", 'gray')
+            print('\a', end='', flush=True)
+            time.sleep(1.0)
 
     def say(self, msg, color=None):
         self.status = msg
@@ -148,7 +171,12 @@ class Session:
                 self.color = 'red'
                 self.ask("Take the weight off, hands off, then Enter.")
             else:
-                self.ask(f"{tag}\nGet ready. Press Enter, then do it ({level}) and HOLD until RELEASE.")
+                if HANDS_FREE:
+                    print(f"\n{tag}" + (f"  (try {tries})" if tries > 1 else ""))
+                    self.countdown(f"{todo} ({level})")
+                else:
+                    self.ask(f"{tag}\nGet ready. Press Enter, then do it ({level}) and HOLD until RELEASE.")
+                print('\a', end='', flush=True)
                 self.say(f"{todo} ({level}) - HOLD", 'green')
                 time.sleep(GET_ON_S)
                 load, noise = window_mean(self.s, time.time(), LOAD_S)
@@ -166,11 +194,19 @@ class Session:
             if not problems:
                 break
             print("  !! " + "; ".join(problems))
+            if HANDS_FREE and not grams:
+                if tries >= AUTO_TRIES:
+                    print(f"  kept after {tries} tries, marked as flagged")
+                    break
+                self.say("Not good - redoing it. Hands off.", 'red')
+                z_prev = self.empty()
+                continue
             if (self.ask("Redo now? Enter = redo (hands off first), k = keep") or '').strip().lower() == 'k':
                 break
             z_prev = self.empty()
         rec = {'key': key, 'level': level, 'grams': grams, 'repeat': rep, 'change': np.round(change, 2).tolist(),
                'noise': np.round(noise, 2).tolist(), 'drift': round(drift, 2), 'tries': tries,
+               'flagged': problems or None,
                'time': time.strftime('%Y-%m-%d %H:%M:%S')}
         same = [np.array(r['change']) for r in self.sess['loads'] if r['key'] == key and r['level'] == level]
         match = f", pattern match with earlier repeats {pattern_match(same + [change]) * 100:.0f}%" if same else ""
@@ -274,7 +310,7 @@ def live_window(sensor, guide):
     bars = ax.bar(range(1, 13), np.zeros(12), color='#0b4f8a')
     ax.set_xticks(range(1, 13)); ax.set_xlabel('channel'); ax.set_ylabel('change from zero (counts)')
     ax.axhline(0, color='k', lw=0.8)
-    status = fig.text(0.5, 0.95, "", ha='center', fontsize=13, weight='bold')
+    status = fig.text(0.5, 0.93, "", ha='center', fontsize=18, weight='bold', wrap=True)
     st = {'y': 20.0}
 
     def update(_):
@@ -325,8 +361,10 @@ def load_model(name):
 def analyze(sess, model_name):
     T = THRESHOLDS
     W = load_model(model_name)
-    loads = sess['loads']
-    res = {'checks': [], 'loads': {}, 'thresholds': T, 'model': model_name if W is not None else None}
+    flagged = [r for r in sess['loads'] if r.get('flagged')]
+    loads = [r for r in sess['loads'] if not r.get('flagged')]   # bad tries are listed, not judged
+    res = {'checks': [], 'loads': {}, 'thresholds': T, 'model': model_name if W is not None else None,
+           'flagged': [f"{r['key']} {r['level']} repeat {r['repeat']}: {'; '.join(r['flagged'])}" for r in flagged]}
 
     def group(key, level=None):
         return [np.array(r['change']) for r in loads if r['key'] == key and (level is None or r['level'] == level)]
@@ -615,6 +653,8 @@ def report(name, model):
     res = analyze(sess, model)
     for c in res['checks']:
         print(f" {c['n']}. {c['name']:42} {c['status'].upper():8} {c['detail']}")
+    if res['flagged']:
+        print(f" Left out ({len(res['flagged'])} flagged): " + ' | '.join(res['flagged']))
     data = {'session': name, 'started': sess.get('started', ''), 'n_loads': len(sess['loads']), 'res': res,
             'quick': bool(sess.get('quick')),
             'const_grams': CONST_GRAMS}
@@ -635,7 +675,12 @@ def main():
     ap.add_argument('--report', metavar='SESSION', help="Only make the report page")
     ap.add_argument('--model', default='coinA', help="Linear model for the constant-load check (default coinA)")
     ap.add_argument('--port', default=None)
+    ap.add_argument('--enter', action='store_true',
+                    help="Hand loads wait for Enter (old way) instead of the hands-free countdown")
     args = ap.parse_args()
+    if args.enter:
+        global HANDS_FREE
+        HANDS_FREE = False
     if args.report:
         return report(args.report, args.model)
     if not args.session:
