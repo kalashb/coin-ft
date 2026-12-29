@@ -6,7 +6,9 @@ Description: Live 3D arrow view of one CoinFT: force, shear and twist drawn on a
 
 What is drawn (forces are the force APPLIED to the coin)
   red / green / blue   Fx, Fy, Fz from the centre of the coin. Pressing down = blue arrow pointing down.
-  black                the total force: Fx, Fy and Fz combined into one 3D arrow.
+  dark blue / teal     the total force: Fx, Fy and Fz combined into one 3D arrow. A push comes down onto
+                       the face (dark blue, triangle pointing down, PUSH); a pull goes up from it (teal,
+                       triangle pointing up, PULL). Square-root length, so light touches still show.
   purple               shear: Fx and Fy combined, lying flat on the top of the coin.
   orange curved        twist about each axis (Mz about the centre; Mx, My = tilts), right-hand rule.
                        The arc sweeps further as the torque grows.
@@ -23,6 +25,24 @@ Where the press is (--press-point)
   arrows start there and a dot marks it. This needs a correct calibration: with the generic CFT24
   model it lands in the wrong place, so it is off by default and the arrows start at the centre.
 
+Demo (--coin NAME): everything for one coin in one go
+  model NAME_full (coinft_sanity_fit.py), load names from the sanity check NAME_sanity, presses off the
+  centre from the grid session NAME_tweezers (if there is one), press point on, Yi's back end.
+  The right-hand panel lists the paper's detection modes (press, pull, twist both ways, shear x and y)
+  and lights up the one the coin sees. Power the coin 2+ minutes before starting (start-up drift).
+
+Back end (--backend, default yi; ours if Yi's TacFT checkout is missing)
+  ours  our reader (coinft_axis_check): waits 1000 samples, zeroes over 2 s, tracks slow drift while
+        every channel is small and steady.
+  yi    Yi's TacFT code, imported unchanged (coinft_yi.py): his wait, zero and drift tracking. With
+        --model CFT24 the force is his CFT24 output; with our coin's model, it is our model on his
+        zeroed channels, and his CFT24 numbers are shown small underneath for comparison.
+
+Load name (--modes <sanity session>)
+  A big label names the load live (PRESS, PULL, TWIST CW, SHEAR +x ...) by matching the 12 channels
+  against that coin's sanity-check recordings (coinft_modes.py). Add --modes-grid <grid session> so
+  presses off the centre are recognised as presses (otherwise they may read as twist or shear).
+
 Keys in the window: r = start / stop recording, z = re-zero (hands off first), q = quit.
 
 Recording (r)
@@ -36,9 +56,15 @@ Usage:
   ./run.sh visualization/coinft_arrows.py --force-range 5 --torque-range 0.05
   ./run.sh visualization/coinft_arrows.py --model coinA --press-point   # coin A's own fit (coinft_grid_fit.py)
   ./run.sh visualization/coinft_arrows.py --label shear_x
+  ./run.sh visualization/coinft_arrows.py --coin coinA                      # the demo for coin A
+  ./run.sh visualization/coinft_arrows.py --coin coinA --fake               # same window, made-up loads
+  ./run.sh visualization/coinft_arrows.py --backend yi                      # Yi's code end to end
+  ./run.sh visualization/coinft_arrows.py --model coinA_full --modes coinA_sanity --modes-grid coinA_tweezers
+  ./run.sh visualization/coinft_arrows.py --fake --modes coinA_quick --modes-grid coinA_tweezers
 """
 
 import argparse
+import json
 import os
 import sys
 import threading
@@ -62,6 +88,9 @@ MIN_SHEAR_FOR_ANGLE = 0.2    # N; below this the shear's direction is just noise
 COIN_H = 0.15                # drawn thickness
 FULL_ARROW = 1.6             # a force equal to --force-range draws an arrow this long
 MAX_SWEEP_DEG = 300          # a torque equal to --torque-range sweeps this far round
+MIN_SWEEP_DEG = 20           # smaller twists are not drawn (noise would make arcs flicker)
+PUSH_COLOR = '#0b4f8a'        # the total-force arrow when pressing
+PULL_COLOR = '#0a8f8f'        # ... and when pulling apart
 COLORS = {'Fx': '#c1121f', 'Fy': '#1d7a3a', 'Fz': '#0b4f8a', 'shear': '#6a2c91', 'M': '#d96c00',
           'F': '#10131a'}
 NAMES = ['Fx', 'Fy', 'Fz', 'Mx', 'My', 'Mz']
@@ -81,8 +110,22 @@ def recent_ft(sensor, seconds):
     return np.mean([r[1] for r in rows if r[0] >= t_end - seconds], axis=0)
 
 
+def recent_delta(sensor, seconds):
+    """Mean zeroed channels over the last `seconds`, or None if the sensor gives none."""
+    with sensor.lock:
+        rows = list(sensor.history)
+    rows = [r for r in rows if r[2] is not None]
+    if not rows:
+        return None
+    t_end = rows[-1][0]
+    return np.mean([r[2] for r in rows if r[0] >= t_end - seconds], axis=0)
+
+
 def rezero(sensor, seconds=0.5):
     """Folds the current reading into the zero (call with hands off)."""
+    if hasattr(sensor, 'retare'):           # Yi's back end: his code zeroes again
+        sensor.retare()
+        return
     with sensor.lock:
         rows = list(sensor.history)
     if rows:
@@ -93,9 +136,14 @@ def rezero(sensor, seconds=0.5):
             sensor._recent.clear()          # zero tracking restarts from the new zero
 
 
-def open_sensor(port, model, auto_port):
-    predict, path = load_model(model)
-    sensor = CoinFT(port, predict, auto_port=auto_port, track_zero=True)
+def open_sensor(port, model, auto_port, backend='ours', tacft=None):
+    if backend == 'yi':
+        from coinft_yi import YiCoinFT
+        predict = None if model == DEFAULT_SENSOR else load_model(model)[0]
+        sensor = YiCoinFT(port, predict, auto_port=auto_port, tacft=tacft)
+    else:
+        predict, path = load_model(model)
+        sensor = CoinFT(port, predict, auto_port=auto_port, track_zero=True)
     sensor.start()
     banner("HANDS OFF - zeroing the CoinFT. Do not touch it.")
     t0 = time.time()
@@ -112,7 +160,9 @@ def open_sensor(port, model, auto_port):
 class FakeSensor:
     """Made-up loads that cycle through press, pull, shear and twist."""
 
-    def __init__(self, fr, tr):
+    def __init__(self, fr, tr, detector=None, predict=None):
+        self.det = detector
+        self.predict = predict          # with a coin model: arrows come from the same made-up channels
         self.lock = threading.Lock()
         self.history = deque(maxlen=2000)
         self.connected = True
@@ -133,12 +183,32 @@ class FakeSensor:
                            py * fz, -px * fz,                            # tilt from pressing off-centre
                            0.9 * self.tr * np.sin(0.3 * t)])
             ft += rng.normal(0, 0.01, 6) * np.r_[[self.fr] * 3, [self.tr] * 3]
-            row = (time.time(), ft, None)
+            ch = self._fake_channels(t, rng)
+            if self.predict is not None and ch is not None:
+                ft = np.asarray(self.predict(ch), float)
+            row = (time.time(), ft, ch)
             with self.lock:
                 self.history.append(row)
                 if self.record is not None:
                     self.record.append(row)
             time.sleep(0.005)
+
+    def _fake_channels(self, t, rng):
+        """With --modes: made-up channels cycling through the coin's own patterns (3 s each), so the
+        load name can be checked without hardware. Hand twists and shears get some press mixed in."""
+        if self.det is None:
+            return None
+        d = self.det
+        cycle = [('rest', np.zeros(12)), ('press', d.p_hat), ('pull', -d.p_hat)]
+        if len(d.tilts):
+            cycle.append(('press off-centre', 0.6 * d.p_hat + 0.8 * d.tilts[0]))
+        if getattr(self, 'real', None):             # the coin's own recordings, as they were done
+            cycle += [(k, v / d.min_size / 2.0) for k, v in self.real.items()]
+        else:
+            cycle += [(k, v + 0.3 * d.p_hat) for k, v in d.side.items()]
+        name, vec = cycle[int(t / 3) % len(cycle)]
+        self.fake_truth = name
+        return (2.0 * d.min_size * vec + rng.normal(0, 1, 12) * d.noise).astype(np.float32)
 
     def stop(self):
         self.running = False
@@ -217,7 +287,7 @@ def axis_frame(axis):
 def twist_arc(axis, centre, radius, torque, trange, start_deg=0.0):
     """Points of an arc about `axis` sweeping in the torque's direction, and its end tangent."""
     sweep = np.radians(MAX_SWEEP_DEG * min(abs(torque) / trange, 1.0)) * np.sign(torque)
-    if abs(sweep) < np.radians(8):
+    if abs(sweep) < np.radians(MIN_SWEEP_DEG):
         return None, None, None
     u, v = axis_frame(axis)
     s = np.radians(start_deg)
@@ -249,30 +319,86 @@ def linear_info(model):
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'hardware_configs', f'{model}_linear.json')
     if not os.path.exists(path):
         return None
-    import json
     return json.load(open(path))
 
 
+MODE_PANEL = [('press', 'PRESS', 'push down'), ('pull', 'PULL', 'pull apart'),
+              ('twist_ccw', 'TWIST CCW', 'Tz +'), ('twist_cw', 'TWIST CW', 'Tz -'),
+              ('shear_px', 'SHEAR +x', 'Fx +'), ('shear_nx', 'SHEAR -x', 'Fx -'),
+              ('shear_py', 'SHEAR +y', 'Fy +'), ('shear_ny', 'SHEAR -y', 'Fy -')]
+MODE_COLORS = {'press': COLORS['Fz'], 'pull': '#0a8f8f', 'twist_ccw': COLORS['M'], 'twist_cw': COLORS['M'],
+               'shear_px': COLORS['shear'], 'shear_nx': COLORS['shear'], 'shear_py': COLORS['shear'],
+               'shear_ny': COLORS['shear']}
+
+
+def apply_coin(args):
+    """--coin NAME fills in the model, load names, grid and press point for that coin."""
+    if not args.coin:
+        return
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    need = {'model': (f'{args.coin}_full', os.path.join(root, 'hardware_configs', f'{args.coin}_full_linear.json')),
+            'modes': (f'{args.coin}_sanity', os.path.join(root, 'data', 'sanity', f'{args.coin}_sanity.json'))}
+    for k, (name, path) in need.items():
+        if not os.path.exists(path):
+            sys.exit(f"--coin {args.coin}: {os.path.relpath(path)} is missing.\n"
+                     f"Make it with the sanity check (coinft_sanity.py --session {args.coin}_sanity) and "
+                     f"coinft_sanity_fit.py {args.coin}_sanity --name {args.coin}_full")
+    if args.model == DEFAULT_SENSOR:
+        args.model = need['model'][0]
+    args.modes = args.modes or need['modes'][0]
+    grid = os.path.join(root, 'data', 'grid_sessions', f'{args.coin}_tweezers.json')
+    if not args.modes_grid and os.path.exists(grid):
+        args.modes_grid = f'{args.coin}_tweezers'
+    args.press_point = True
+
+
+def pick_backend(args):
+    if args.backend is None:
+        from coinft_yi import DEFAULT_TACFT
+        ok = os.path.isdir(os.path.join(args.tacft or DEFAULT_TACFT, 'host', 'tacft_host'))
+        args.backend = 'yi' if ok else 'ours'
+        if not ok:
+            print("Yi's TacFT code not found (~/Desktop/TacFT) - using our back end.")
+
+
 def mode_live(args):
-    info = None if args.fake else linear_info(args.model)
+    apply_coin(args)
+    pick_backend(args)
+    info = linear_info(args.model) if (not args.fake or args.coin) else None
     full = bool(info and info.get('sanity_session'))  # a full model from the sanity check (coinft_sanity_fit.py)
     if args.force_range is None:     # relative units: an average press is 1.0, so 2.5 fills the arrow
-        args.force_range = 2.0 if full else 2.5 if info and not info.get('force_is_newtons') else 10.0
+        args.force_range = 4.0 if full else 2.5 if info and not info.get('force_is_newtons') else 10.0
     if args.torque_range is None:    # relative: an average press 10 mm off centre = 0.01 u·m
         args.torque_range = 0.01 if info and (full or not info.get('force_is_newtons')) else 0.03
     fr, tr = args.force_range, args.torque_range
+    det, with_model = None, None
+    if args.modes:
+        from coinft_modes import ModeDetector, with_model
+        det = ModeDetector.from_session(args.modes, args.modes_grid)
+        print(f"Load names from {det.source}" + ("" if len(det.tilts) else
+              " (no --modes-grid: off-centre presses may read as twist / shear)"))
     if args.fake:
-        sensor = FakeSensor(fr, tr)
-        calib = "FAKE DATA - no hardware is being read"
+        pred = load_model(args.model)[0] if info else None
+        sensor = FakeSensor(fr, tr, det, pred)
+        if det is not None and args.coin:
+            sess = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'sanity',
+                                               f'{args.modes}.json')))
+            real = {}
+            for r in sess['loads']:
+                if not r.get('flagged') and r['key'] not in real and r['key'] not in ('press', 'pull'):
+                    real[r['key']] = np.asarray(r['change'], float)
+            sensor.real = real
+        calib = "FAKE DATA - no hardware is being read" + (f" (made-up channels through {args.model})" if pred else "")
         warn = True
     else:
         port = args.port or find_port()
-        sensor = open_sensor(port, args.model, auto_port=args.port is None)
+        sensor = open_sensor(port, args.model, auto_port=args.port is None, backend=args.backend,
+                             tacft=args.tacft)
         print(f"Port: {sensor.port}")
         warn = args.model == DEFAULT_SENSOR
         calib = (f"UNCALIBRATED - generic {DEFAULT_SENSOR} model, not this coin's: direction and rough size only"
                  if warn else f"model: {args.model}")
-        if full:
+        if full and not args.fake:
             shear_how = 'RELATIVE (1 = firm hand shear)' if info.get('shear_unit') else 'newtons'
             nc = info.get('not_calibrated', [])
             calib = (f"{args.model}: this coin's own fit (sanity check {info['sanity_session']}). "
@@ -289,16 +415,20 @@ def mode_live(args):
                      + ("" if info.get('force_is_newtons') else
                         "Force size is RELATIVE (1.0 = an average tweezer press), not newtons."))
             warn = not info.get('force_is_newtons')
+    if args.backend == 'yi' and not args.fake:
+        from coinft_yi import tacft_version
+        yi_note = (f"Back end: Yi's TacFT code {tacft_version(args.tacft)} (his zero and drift tracking)"
+                   + (", force = his CFT24 output" if args.model == DEFAULT_SENSOR else ""))
+        calib = yi_note + "\n" + calib
     print("Ready. In the window: z = re-zero (hands off first), q = quit.", flush=True)
 
     fig = plt.figure(figsize=(12, 8))
     fig.canvas.manager.set_window_title("CoinFT arrows")
-    ax = fig.add_axes([0.28, 0.04, 0.72, 0.86], projection='3d')
+    ax = fig.add_axes([0.20, 0.04, 0.56 if det is not None else 0.76, 0.86], projection='3d')
     lim = FULL_ARROW * 1.05
     ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim); ax.set_zlim(-lim, lim)
     ax.set_box_aspect((1, 1, 1), zoom=1.35)
-    ax.set_xticks([]); ax.set_yticks([]); ax.set_zticks([])
-    ax.set_xlabel('X'); ax.set_ylabel('Y'); ax.set_zlabel('Z')
+    ax.set_axis_off()                 # no box or axis letters: the coin carries its own +X / +Y marks
     ax.view_init(elev=22, azim=-55)
     draw_coin(ax)
     fig.suptitle("CoinFT live forces and twists", fontsize=15, x=0.02, ha='left')
@@ -312,23 +442,37 @@ def mode_live(args):
     sunit = 'sh' if shear_rel else funit
     if shear_rel:
         units = ['sh', 'sh'] + units[2:]
-    sr = args.shear_range if args.shear_range else (1.5 if shear_rel else fr)
-    tr_mz = args.twist_range if args.twist_range else (1.5 if mz_rel else tr)
+    sr = args.shear_range if args.shear_range else ((0.5 if full else 1.5) if shear_rel else fr)
+    tr_mz = args.twist_range if args.twist_range else ((1.0 if full else 1.5) if mz_rel else tr)
     fig.text(0.02, 0.10, f"Full-length arrow = {fr:g} {funit}\nFull arc (300°) = {tr:g} {units[3]}"
              + (f"\nShear arrow full = {sr:g} sh (1 = firm hand shear)" if shear_rel else "")
              + (f", twist {tr_mz:g} tw (1 = {'firm' if full else 'average'} twist)" if mz_rel else "") + "\n"
-                         "Arrows show the force applied to the coin\nr = record, z = re-zero, q = quit",
+                         "Main arrow: push = dark blue down, pull = teal up (square-root length)\nr = record, z = re-zero, q = quit",
              fontsize=9, color='#4a5160', va='bottom')
     readout = [fig.text(0.02, 0.80 - 0.065 * i, "", fontsize=15, family='monospace',
                         color=COLORS.get(n, COLORS['M'])) for i, n in enumerate(NAMES)]
     shear_txt = fig.text(0.02, 0.80 - 0.065 * 6, "", fontsize=13, family='monospace', color=COLORS['shear'])
     total_txt = fig.text(0.02, 0.80 - 0.065 * 7, "", fontsize=13, family='monospace', color=COLORS['F'])
     point_txt = fig.text(0.02, 0.80 - 0.065 * 8, "", fontsize=11, family='monospace', color='#4a5160')
-    link_txt = fig.text(0.02, 0.24, "", fontsize=11, color='#c1121f')
+    link_txt = fig.text(0.02, 0.19, "", fontsize=11, color='#c1121f')
     rec_txt = fig.text(0.98, 0.93, "", fontsize=14, color='#c1121f', ha='right', weight='bold')
+    mode_txt = fig.text(0.98, 0.84, "", fontsize=26, color='#10131a', ha='right', weight='bold')
+    mode_sub = fig.text(0.98, 0.80, "", fontsize=9, color='#4a5160', ha='right', family='monospace')
+    panel = []
+    if det is not None:
+        fig.text(0.775, 0.72, "Detection modes", fontsize=11, color='#4a5160', weight='bold')
+        for i, (key, name, axis) in enumerate(MODE_PANEL):
+            missing = key != 'pull' and key not in det.side and key != 'press'
+            panel.append((key, fig.text(0.775, 0.67 - 0.052 * i, f"  {name:10s} {axis}", fontsize=12,
+                                         family='monospace', color='#c4cad1' if missing else '#9aa3ad')))
+        fig.text(0.775, 0.67 - 0.052 * len(MODE_PANEL), "named from this coin's sanity-check\nrecordings and its model",
+                 fontsize=8, color='#9aa3ad', va='top')
+    yi_txt = fig.text(0.02, 0.225, "", fontsize=9, color='#4a5160', family='monospace')
+    show_yi = args.backend == 'yi' and not args.fake and args.model != DEFAULT_SENSOR
     drawn = []
     rec = Recorder(sensor, args.label, {
         'model': 'FAKE' if args.fake else args.model,
+        'backend': 'yi (TacFT CoinMLPCalibration, unchanged)' if args.backend == 'yi' else 'ours',
         'note': ('Fx..Mz come from the model above; with CFT24 they are NOT this coin\'s calibration' if not info
                  else f"own fit; not calibrated (0): {', '.join(info.get('not_calibrated', []))}; force unit: {info.get('force_unit')}"),
         'started': time.strftime('%Y-%m-%d %H:%M:%S')})
@@ -368,10 +512,26 @@ def mode_live(args):
         for vec, name in [((fx, 0, 0), 'Fx'), ((0, fy, 0), 'Fy'), ((0, 0, fz), 'Fz')]:
             if np.linalg.norm(vec) > 0.04:
                 arrow(o, vec, COLORS[name], 3)
-        # The total force: one 3D arrow ending at the press point, as if pushing on it
-        total = np.array([0.0, 0.0, fz] if shear_rel else [fx, fy, fz])   # can't add sh to N
-        if np.linalg.norm(total) > 0.04:
-            arrow(start - total, total, COLORS['F'], 5, head=0.15)
+        # The total force: one 3D arrow. A push ends at the press point (as if pushing on it); a pull
+        # starts at the face and points away. Relative shear is added on its drawn scale, so the
+        # arrow leans the way the coin is being slid.
+        # A push and a pull would otherwise look alike (a line above the coin either way), so the tip
+        # gets a big triangle and a word, and the two get different colours. Its length uses a
+        # square-root scale, so a light touch still draws a clear arrow (it still grows with force).
+        lin = np.array([fx, fy, fz])
+        n = float(np.linalg.norm(lin))
+        if n > 0.04:
+            pulling = fz > 0
+            col = PULL_COLOR if pulling else PUSH_COLOR
+            total = lin / n * min(np.sqrt(n * FULL_ARROW), FULL_ARROW * 1.2)
+            tail = start if pulling else start - total
+            tip = tail + total
+            arrow(tail, total, col, 6, head=0.0)
+            drawn.append(ax.scatter(*tip, marker='^' if pulling else 'v', s=420, color=col, depthshade=False))
+            if n > 0.15:
+                where = tip + (0, 0, 0.2) if pulling else tail + (0, 0, 0.15)
+                drawn.append(ax.text(*where, 'PULL' if pulling else 'PUSH', color=col, fontsize=13,
+                                     weight='bold', ha='center'))
         # Twists: Mz circles above the coin; Mx and My circle the +X and +Y edges
         for axis, centre, radius, val, start, rng in [((0, 0, 1), (0, 0, 0.55), 0.55, ft[5], -90, tr_mz),
                                                       ((1, 0, 0), (COIN_R + 0.25, 0, 0), 0.35, ft[3], 0, tr),
@@ -383,20 +543,56 @@ def mode_live(args):
             arrow(end - 0.2 * tan, 0.2 * tan, COLORS['M'], 3.5, head=0.9)
         for t, n, u, v in zip(readout, NAMES, units, ft):
             t.set_text(f"{n} {v:+8.3f} {u}")
+        if abs(ft[2]) > 0.04 * fr:
+            readout[2].set_text(readout[2].get_text() + ("  ↑ pull" if ft[2] > 0 else "  ↓ push"))
         sh = np.hypot(*ft[:2])
         # The direction of a tiny shear is just noise or offset, so it is only shown for a real push
         where = f"at {np.degrees(np.arctan2(ft[1], ft[0])):+5.0f}° from +X" if sh >= MIN_SHEAR_FOR_ANGLE else ""
         shear_txt.set_text(f"shear {sh:7.3f} {sunit}  {where}")
-        total_txt.set_text(f"push  {-ft[2]:7.3f} {funit}" if shear_rel else
+        total_txt.set_text((f"pull  {ft[2]:7.3f} {funit}" if ft[2] > 0 else f"push  {-ft[2]:7.3f} {funit}") if shear_rel else
                            f"total {np.linalg.norm(ft[:3]):7.3f} {funit}")
         if args.press_point:
             point_txt.set_text("press point: centre (too light to tell)" if p is None else
                                f"press point: x {p[0] * COIN_RADIUS_M * 1000:+.1f} mm, "
                                f"y {p[1] * COIN_RADIUS_M * 1000:+.1f} mm")
+        if det is not None:
+            dl = recent_delta(sensor, SMOOTH_SECONDS)
+            if dl is None:
+                mode_txt.set_text(""); mode_sub.set_text("no channel data")
+            else:
+                res = det.classify(dl)
+                if full:                                  # the coin's model also names twist / shear
+                    res = with_model(res, ft)
+                key, label, m, inf = res
+                mode_txt.set_text("" if key is None else label)
+                mode_txt.set_color(MODE_COLORS.get(key, '#9aa3ad'))
+                for k2, t2 in panel:
+                    on = k2 == key
+                    t2.set_color(MODE_COLORS[k2] if on else '#9aa3ad')
+                    t2.set_weight('bold' if on else 'normal')
+                    t2.set_text(("> " if on else "  ") + t2.get_text()[2:])
+                sub = "" if key is None else (f"press {inf['straight']:+.0%}  tilt {inf['tilt']:.0%}  "
+                                              f"other {inf['leftover']:.0%}" + ("  (from the model)" if inf.get('by') == 'model'
+                                              else f"  match {m:.0%}" if key not in ('press', 'pull', 'tilt') else ""))
+                if args.fake:
+                    sub = f"(fake: {getattr(sensor, 'fake_truth', '')})  " + sub
+                mode_sub.set_text(sub)
+        if show_yi:
+            y = sensor.yi_ft
+            yi_txt.set_text(f"Yi CFT24: F {y[0]:+.2f} {y[1]:+.2f} {y[2]:+.2f} N   T {y[3]:+.3f} {y[4]:+.3f} {y[5]:+.3f} N·m")
         link_txt.set_text("" if sensor.connected else "USB DISCONNECTED - reconnecting...")
         rec_txt.set_text(f"● REC {time.time() - rec.t0:4.0f} s  ({args.label})" if rec.on
                          else f"r = record ({rec.n} saved)")
 
+    if args.snapshot:                       # render a few moments to PNGs and stop (no window)
+        base, ext = os.path.splitext(args.snapshot)
+        t0 = time.time()
+        for i, at in enumerate(args.snapshot_at):
+            time.sleep(max(0.0, t0 + at - time.time()))
+            update(0)
+            fig.savefig(f"{base}_{i}{ext or '.png'}", dpi=80)
+        sensor.stop()
+        return
     _ani = FuncAnimation(fig, update, interval=70, cache_frame_data=False)
     try:
         plt.show()
@@ -415,18 +611,29 @@ def main():
     ap.add_argument('--model', default=DEFAULT_SENSOR,
                     help=f"Calibration model prefix in hardware_configs/ (default {DEFAULT_SENSOR}, not ours)")
     ap.add_argument('--force-range', type=float, default=None,
-                    help="Force drawn as a full-length arrow (default 10 N; 2.5 for a relative-size model)")
+                    help="Force drawn as a full-length arrow (default 10 N; 4 N for a full coin model; 2.5 for a relative-size model)")
     ap.add_argument('--torque-range', type=float, default=None,
                     help="Torque drawn as a full arc (default 0.03 N m; 0.01 for a relative-size model)")
     ap.add_argument('--shear-range', type=float, default=None,
-                    help="Shear drawn as a full arrow, for a model with relative shear (default 1.5)")
+                    help="Shear drawn as a full arrow, for a model with relative shear (default 0.5 for a full model, else 1.5)")
     ap.add_argument('--twist-range', type=float, default=None,
-                    help="Twist (Mz) drawn as a full arc, for a model with relative twist (default 1.5)")
+                    help="Twist (Mz) drawn as a full arc, for a model with relative twist (default 1.0 for a full model, else 1.5)")
     ap.add_argument('--press-point', action='store_true',
                     help="Start the total and shear arrows where the coin is pressed (needs a real calibration)")
     ap.add_argument('--label', default='run',
                     help="Name for recordings, e.g. press_centre (saved in data/recordings/)")
     ap.add_argument('--fake', action='store_true', help="Made-up loads, no hardware")
+    ap.add_argument('--coin', default=None,
+                    help="Demo preset for one coin, e.g. coinA: its _full model, _sanity load names, grid, press point")
+    ap.add_argument('--backend', choices=['ours', 'yi'], default=None,
+                    help="Zero and drift tracking: yi (default: Yi's TacFT code unchanged, see coinft_yi.py) or ours")
+    ap.add_argument('--snapshot', default=None, help=argparse.SUPPRESS)       # testing: save PNGs, no window
+    ap.add_argument('--snapshot-at', type=float, nargs='+', default=[2.0], help=argparse.SUPPRESS)
+    ap.add_argument('--tacft', default=None, help="Yi's TacFT checkout for --backend yi (default ~/Desktop/TacFT)")
+    ap.add_argument('--modes', default=None,
+                    help="Sanity session (data/sanity/) whose recordings name the load live: PRESS, PULL, TWIST, SHEAR")
+    ap.add_argument('--modes-grid', default=None,
+                    help="Grid session (data/grid_sessions/) so off-centre presses are known as presses")
     mode_live(ap.parse_args())
 
 
