@@ -58,9 +58,18 @@ for coin 1 (coin A) only.
 Candidates: `data/grid_sessions/coinA_tweezers.json` (press spots; the evidence for the Surface-tab channel
 layout), `data/grid_sessions/coinA_twist.json`, `data/sanity/coinA_sanity.json` (24 labelled hand loads),
 `hardware_configs/coinA_full_linear.json`, and the drift findings (empty drift 0.02 counts/s; zero slid
-110 counts in 5 min after hard hand loads). All were recorded through the KitProg in our JSON format; convert
-them to Yi's `.bin` captures with his `encode_frame` (as `visualization/coinft_tacft_viewer.py` does live) so
-they replay in his viewer with `--source replay`.
+110 counts in 5 min after hard hand loads), all recorded through the KitProg in our JSON format.
+
+What they hold: each grid press and each sanity load is stored as a **summary** (the 12-channel change, noise
+and drift for that load, with its label, grams and position), not as a time trace, so they cannot be replayed
+in Yi's viewer. Only the two 5-minute tests in `coinA_sanity.json` (`long.empty`, `long.constant`) have traces
+(0.1 s bins, about 2,970 points each). Those could become `.bin` replays with his `encode_frame` (about 7 MB
+each) and are real drift data for testing his drift tracking.
+
+Open question: whether this belongs in Yi's repo at all, since he doesn't have coin A. The channel layout
+(which channel sits where) comes from the coin design, not the individual coin, so it carries over; the
+fitted model and the exact numbers don't. Alternative: repeat a short grid session on coin 2 through his board
+as part of PR 2, and link to the coin A data in this repo instead of copying it.
 
 ## Bench state (2026-12-31)
 
