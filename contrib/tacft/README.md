@@ -8,7 +8,7 @@ access, no fork needed) and opened as a normal, ready-for-review PR against his 
 |---|---|---|
 | 1 | `tacft-coin-check` command | **Opened: https://github.com/c-y-i/TacFT/pull/1** (branch `coin-check` on Yi's repo). Still to do: one live "talking" run on the board. |
 | 2 | Per-coin calibration | **On hold** (2026-12-31): accurate force numbers and calibration aren't needed yet; Yi's CFT24 model gives the right directions. If picked up later: the coin on Yi's board is coin A, so `coinA_full` applies. |
-| 3 | Surface-tab channel layout, backed by the coin A grid data | **Only if needed.** First check at the board: in Yi's Surface tab, press each edge of the coin; if the spot on screen matches, skip this PR. If mirrored / rotated / swapped, fix his PROVISIONAL layout from `coinA_tweezers.json` (quadrants: 1,2,9 +x-y; 5,6,11 +x+y; 3,4,10 -x+y; 7,8,12 -x-y). |
+| 3 | Coin A recordings + its linear calibration | **Opened: https://github.com/c-y-i/TacFT/pull/2** (branch `coinA-data`; Yi asked for the data). Folder `data/coinft/coinA/`, same as `share/coinA_for_yi/`. The Surface-tab layout fix is not in it (no code changed). |
 
 Not going to Yi: the KitProg bridge and reader, the link check and the load-name detector (the demo uses
 Yi's board and Yi's viewer, not the KitProg). The push/pull arrow changes and the Surface-tab channel layout
