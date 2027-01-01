@@ -7,8 +7,8 @@ access, no fork needed) and opened as a normal, ready-for-review PR against his 
 | # | PR | State |
 |---|---|---|
 | 1 | `tacft-coin-check` command | **Opened: https://github.com/c-y-i/TacFT/pull/1** (branch `coin-check` on Yi's repo). Still to do: one live "talking" run on the board. |
-| 2 | Per-coin calibration | Not started. Needs a new hand-load session on **coin 2** through Yi's board. |
-| 3 | Coin A data for Yi to replay | Not started. |
+| 2 | Per-coin calibration | Not started. The coin on Yi's board is **coin A**, so the existing `coinA_full` model and `coinA_sanity` data apply. |
+| 3 | Coin A data (the coin on Yi's board) | Not started. |
 
 Not going to Yi: the KitProg bridge and reader, the link check and the load-name detector (the demo uses
 Yi's board and Yi's viewer, not the KitProg). The push/pull arrow changes and the Surface-tab channel layout
@@ -50,8 +50,15 @@ If Yi's `main` has moved on, rebase the branch onto it (`git rebase origin/main`
 Record hand loads through Yi's board (his wire v3 frames, not the KitProg), fit a linear model, save it in
 his linear calibration JSON format, and add automatic zero plus drift tracking for linear calibrations (his
 `CoinCalibration` has neither; only his CFT24 model does). Our `coinft_sanity.py` / `coinft_sanity_fit.py`
-do this for the KitProg and are the starting point. Needs a new session on coin 2; our `coinA_full` model is
-for coin 1 (coin A) only.
+do this for the KitProg and are the starting point.
+
+The coin on Yi's board is **coin A** (the coin we calibrated), and his firmware passes the coin's 24 data bytes
+through unchanged (`firmware/src/coin.h`: `latest[] = pending[]`), which his host reads as `<12H`, exactly as
+our KitProg reader does. So the channel numbers match, and `hardware_configs/coinA_full_linear.json` (fitted
+from `coinA_sanity`) applies to his board as is. `visualization/coinft_tacft_viewer.py --model` already converts
+it to his linear JSON format (matrix / bias / baseline). First step: load it in his viewer with `--coin-cal`,
+press Tare, and check press / pull / twist / shear read the right way. New hand loads through his board are
+then a check of the model, not a requirement.
 
 ## PR 3: coin A data (plan)
 
@@ -66,15 +73,14 @@ in Yi's viewer. Only the two 5-minute tests in `coinA_sanity.json` (`long.empty`
 (0.1 s bins, about 2,970 points each). Those could become `.bin` replays with his `encode_frame` (about 7 MB
 each) and are real drift data for testing his drift tracking.
 
-Open question: whether this belongs in Yi's repo at all, since he doesn't have coin A. The channel layout
-(which channel sits where) comes from the coin design, not the individual coin, so it carries over; the
-fitted model and the exact numbers don't. Alternative: repeat a short grid session on coin 2 through his board
-as part of PR 2, and link to the coin A data in this repo instead of copying it.
+Since coin A is the coin on Yi's board, this data is about his coin: the grid presses back up a measured
+Surface-tab channel layout (his is marked PROVISIONAL), the sanity loads are labelled reference fingerprints for
+the same coin, and the 5-minute traces are real drift data for it. It can go in with PR 2 or on its own.
 
 ## Bench state (2026-12-31)
 
-- Coin 2 is wired to the TacFT405 Rev A0 board and streams at about 200 samples/s.
+- **Coin A** is wired to the TacFT405 Rev A0 board and streams at about 200 samples/s.
 - The board needed a jumper from the **VCN pad to the 3V3 pad** (done with Yi); without it the coin supply stayed at 0.12 V. Full write-up: Notion page "Dec 30, 2026 — CoinFT on Yi's TacFT405 board: bring-up, debugging & fix", under the CoinFT page.
-- Coin 1 works on the KitProg; coin 3 has a loose joint (not fixed).
+- Coin 3 has a loose joint (not fixed).
 - Yi's viewer on the board, from `TacFT/host`:
   `PYTHONPATH=$PWD python -c "import sys; from tacft_host.cli import main_viewer; sys.exit(main_viewer())" --source serial --serial-port /dev/ttyACM0 --port 8090 --open`
