@@ -1,0 +1,71 @@
+# Contributions to Yi's TacFT repo
+
+Work meant for [c-y-i/TacFT](https://github.com/c-y-i/TacFT), kept here until each piece is opened as a PR.
+Plan (decided 2026-12-31): **three separate PRs**, each a branch pushed straight to Yi's repo (we have push
+access, no fork needed) and opened as a normal, ready-for-review PR against his `main`.
+
+| # | PR | State |
+|---|---|---|
+| 1 | `tacft-coin-check` command | **Done, not opened.** Patch in this folder. Needs one live run on the board before opening. |
+| 2 | Per-coin calibration | Not started. Needs a new hand-load session on **coin 2** through Yi's board. |
+| 3 | Coin A data for Yi to replay | Not started. |
+
+Not going to Yi: the KitProg bridge and reader, the link check and the load-name detector (the demo uses
+Yi's board and Yi's viewer, not the KitProg). The push/pull arrow changes and the Surface-tab channel layout
+were considered and not chosen for now.
+
+## PR 1: `tacft-coin-check`
+
+`0001-Add-tacft-coin-check-report-whether-the-CoinFT-on-a-.patch` applies on Yi's commit `caa914d`
+("Add CoinFT Surface tab to the viewer"). It adds:
+
+- `host/tacft_host/coincheck.py`: decodes wire v3 frames and reports the CoinFT counters (samples, errors, restarts, powered) with a talking / silent verdict. Finds the board by USB VID `0xCAFE`.
+- `main_coin_check` in `host/tacft_host/cli.py` and `tacft-coin-check` in `host/pyproject.toml`. Options: `--serial-port`, `--seconds`, `--replay file.bin`, `--json`. Exit code 0 talking, 1 silent / no CoinFT data, 2 no board.
+- `host/tests/test_coin_check.py`: 5 tests (talking, silent with restarts, no trailer, split chunks, CLI exit codes and JSON).
+- A "CoinFT Link Check" section in `docs/host-tools.md`.
+
+Tested: the 5 new tests pass. Yi's full suite: 20 passed, 1 failed, and that one
+(`test_g474_v1_fixture_presets_match_saved_connector_map`) fails only because it reads his separate
+TacFT_PCB repo, which wasn't on the test machine. On hardware: the "no board found" path was checked (exit 2).
+The same check logic (visualization/coinft_tacft_check.py) read the coin live on 2026-12-30/31: 3,008 samples
+in 15 s, 0 errors. **The packaged command itself still needs one live run with the board plugged in.**
+
+### Open it (from any computer with GitHub access)
+
+```sh
+git clone https://github.com/c-y-i/TacFT.git && cd TacFT
+git checkout -b coin-check caa914d            # or current main, if the patch still applies
+git am /path/to/coin-ft/contrib/tacft/0001-Add-tacft-coin-check-report-whether-the-CoinFT-on-a-.patch
+python3 -m venv /tmp/tacft-venv && /tmp/tacft-venv/bin/pip install -e "host[dev]"
+cd host && /tmp/tacft-venv/bin/python -m pytest -q tests/test_coin_check.py && cd ..
+# at the board:  /tmp/tacft-venv/bin/tacft-coin-check      -> expect "result: COIN TALKING"
+git push -u origin coin-check
+gh pr create --repo c-y-i/TacFT --base main --head coin-check --fill
+```
+
+If Yi's `main` has moved on, rebase the branch onto it (`git rebase origin/main`) before pushing.
+
+## PR 2: per-coin calibration (plan)
+
+Record hand loads through Yi's board (his wire v3 frames, not the KitProg), fit a linear model, save it in
+his linear calibration JSON format, and add automatic zero plus drift tracking for linear calibrations (his
+`CoinCalibration` has neither; only his CFT24 model does). Our `coinft_sanity.py` / `coinft_sanity_fit.py`
+do this for the KitProg and are the starting point. Needs a new session on coin 2; our `coinA_full` model is
+for coin 1 (coin A) only.
+
+## PR 3: coin A data (plan)
+
+Candidates: `data/grid_sessions/coinA_tweezers.json` (press spots; the evidence for the Surface-tab channel
+layout), `data/grid_sessions/coinA_twist.json`, `data/sanity/coinA_sanity.json` (24 labelled hand loads),
+`hardware_configs/coinA_full_linear.json`, and the drift findings (empty drift 0.02 counts/s; zero slid
+110 counts in 5 min after hard hand loads). All were recorded through the KitProg in our JSON format; convert
+them to Yi's `.bin` captures with his `encode_frame` (as `visualization/coinft_tacft_viewer.py` does live) so
+they replay in his viewer with `--source replay`.
+
+## Bench state (2026-12-31)
+
+- Coin 2 is wired to the TacFT405 Rev A0 board and streams at about 200 samples/s.
+- The board needed a jumper from the **VCN pad to the 3V3 pad** (done with Yi); without it the coin supply stayed at 0.12 V. Full write-up: Notion page "Dec 30, 2026 — CoinFT on Yi's TacFT405 board: bring-up, debugging & fix", under the CoinFT page.
+- Coin 1 works on the KitProg; coin 3 has a loose joint (not fixed).
+- Yi's viewer on the board, from `TacFT/host`:
+  `PYTHONPATH=$PWD python -c "import sys; from tacft_host.cli import main_viewer; sys.exit(main_viewer())" --source serial --serial-port /dev/ttyACM0 --port 8090 --open`

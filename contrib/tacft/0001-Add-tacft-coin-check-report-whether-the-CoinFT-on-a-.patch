@@ -1,0 +1,312 @@
+From 1658b3fdd3270c2464c2ed2490769325b7aacc3e Mon Sep 17 00:00:00 2001
+From: kalashb <kalashbhaiya@gmail.com>
+Date: Thu, 31 Dec 2026 17:21:14 -0800
+Subject: [PATCH] Add tacft-coin-check: report whether the CoinFT on a board is
+ sending samples
+
+Opens the board's serial port (DTR set, so the firmware powers and starts
+the coin), decodes wire v3 frames and reports the CoinFT trailer counters:
+samples, errors, restarts and powered flag, with a talking/silent verdict.
+Finds the board by USB VID 0xCAFE. --replay checks a .bin capture, --json
+prints a machine-readable report, and the exit code is 0 talking,
+1 silent / no CoinFT data, 2 no board.
+
+Used to bring up a CoinFT on the TacFT405 Rev A0 carrier.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ docs/host-tools.md            | 12 +++++
+ host/pyproject.toml           |  1 +
+ host/tacft_host/cli.py        | 40 +++++++++++++++
+ host/tacft_host/coincheck.py  | 96 +++++++++++++++++++++++++++++++++++
+ host/tests/test_coin_check.py | 85 +++++++++++++++++++++++++++++++
+ 5 files changed, 234 insertions(+)
+ create mode 100644 host/tacft_host/coincheck.py
+ create mode 100644 host/tests/test_coin_check.py
+
+diff --git a/docs/host-tools.md b/docs/host-tools.md
+index 33c11d2..7c8af3c 100644
+--- a/docs/host-tools.md
++++ b/docs/host-tools.md
+@@ -51,3 +51,15 @@ host/.venv/bin/tacft-map detect /tmp/corner_tl.bin --baseline /tmp/unloaded.bin
+ # Infer a custom fixture.json (e.g. 13x58) from corner captures
+ host/.venv/bin/tacft-map infer --top-left /tmp/tl.bin --top-right /tmp/tr.bin --bottom-left /tmp/bl.bin --drives 13 --senses 58 -o /tmp/fixture.json
+ ```
++
++## CoinFT Link Check (`tacft-coin-check`)
++
++Checks that the CoinFT attached to a TacFT board is actually sending samples. It opens the board's serial port (with DTR set, which makes the firmware power and start the coin), listens for a while, and reports the CoinFT counters from the last frame: samples received, packet errors, and how many times the firmware has (re)started the coin. The board is found by its USB VID (`0xCAFE`) unless `--serial-port` is given.
++
++```sh
++host/.venv/bin/tacft-coin-check                          # live, first TacFT board found, 15 s
++host/.venv/bin/tacft-coin-check --serial-port /dev/ttyACM0 --seconds 5
++host/.venv/bin/tacft-coin-check --replay /tmp/capture.bin --json
++```
++
++A working coin gives about 200 samples/s and `result: COIN TALKING`. `COIN SILENT` with `starts` climbing about once a second means the firmware keeps retrying the coin and gets nothing back: check the coin supply (VCN) first, then the wiring (coin TX goes to board RX). Exit code: `0` coin talking, `1` coin silent or no CoinFT data, `2` no board found.
+diff --git a/host/pyproject.toml b/host/pyproject.toml
+index bd30fba..7ffb5cd 100644
+--- a/host/pyproject.toml
++++ b/host/pyproject.toml
+@@ -22,6 +22,7 @@ tacft-eval = "tacft_host.cli:main_eval"
+ tacft-map = "tacft_host.cli:main_map"
+ tacft-export = "tacft_host.cli:main_export"
+ tacft-sim = "tacft_host.cli:main_sim"
++tacft-coin-check = "tacft_host.cli:main_coin_check"
+ 
+ [tool.setuptools.packages.find]
+ where = ["."]
+diff --git a/host/tacft_host/cli.py b/host/tacft_host/cli.py
+index c0ed5cb..47f4994 100644
+--- a/host/tacft_host/cli.py
++++ b/host/tacft_host/cli.py
+@@ -9,6 +9,7 @@ from pathlib import Path
+ import sys
+ import webbrowser
+ 
++from .coincheck import check_coin, check_serial, find_tacft_port
+ from .coinft import CoinCalibration, load_coin_calibration
+ from .evaluate import evaluate_suite
+ from .export import export_npz, export_summary_csv
+@@ -79,6 +80,45 @@ def main_viewer(argv: list[str] | None = None) -> int:
+     return 0
+ 
+ 
++def main_coin_check(argv: list[str] | None = None) -> int:
++    p = argparse.ArgumentParser(
++        description="Check that the CoinFT on a TacFT board is sending samples. "
++        "Exit code 0 = coin talking, 1 = coin silent or no CoinFT data, 2 = no board found."
++    )
++    p.add_argument("--serial-port", help="Board serial device (default: first USB device with VID 0xCAFE)")
++    p.add_argument("--baud", type=int, default=3000000)
++    p.add_argument("--seconds", type=float, default=15.0, help="How long to listen (live check)")
++    p.add_argument("--replay", help="Check a .bin capture instead of a live board")
++    p.add_argument("--json", action="store_true", help="Print the result as JSON")
++    args = p.parse_args(argv)
++
++    if args.replay:
++        with open(args.replay, "rb") as fh:
++            result = check_coin([fh.read()])
++        source = args.replay
++    else:
++        port = args.serial_port or find_tacft_port()
++        if port is None:
++            print("No TacFT board found (USB VID 0xCAFE). Plug it in or pass --serial-port.", file=sys.stderr)
++            return 2
++        print(f"Listening on {port} for {args.seconds:g} s (opening the port powers the coin)...", flush=True)
++        result = check_serial(port, baud=args.baud, seconds=args.seconds)
++        source = port
++
++    if args.json:
++        print(json.dumps({"source": source, **result.to_dict()}, indent=2))
++    else:
++        rate = f" ({result.samples / result.seconds:.0f}/s)" if result.seconds else ""
++        print(f"frames: {result.frames}  crc failures: {result.crc_failures}")
++        print(f"coin samples: {result.samples}{rate}  errors: {result.errors}  "
++              f"starts: {result.starts}  powered: {result.powered}")
++        print(f"result: {result.verdict.upper()}")
++        if result.coin_frames and not result.talking:
++            print("The firmware is retrying the coin start but gets no samples: check coin power "
++                  "(VCN) and the TX/RX wiring (coin TX goes to board RX).")
++    return 0 if result.talking else 1
++
++
+ def main_sim(argv: list[str] | None = None) -> int:
+     p = argparse.ArgumentParser(description="Generate a synthetic wire v3 .bin capture file.")
+     p.add_argument("--output", "-o", required=True, help="Output .bin file path")
+diff --git a/host/tacft_host/coincheck.py b/host/tacft_host/coincheck.py
+new file mode 100644
+index 0000000..186a45d
+--- /dev/null
++++ b/host/tacft_host/coincheck.py
+@@ -0,0 +1,96 @@
++"""CoinFT link check: is the CoinFT wired to a TacFT board actually sending samples?
++
++Reads wire v3 frames (live from the board, or from a .bin capture) and reports the CoinFT
++trailer counters from the last frame. Opening the board's serial port with DTR set is what
++makes the firmware power and start the coin, so a live check also exercises the coin enable.
++"""
++
++from __future__ import annotations
++
++from dataclasses import asdict, dataclass
++import time
++from typing import Any, Iterable, Iterator
++
++from .protocol import StreamStats, decode_frames
++
++TACFT_USB_VID = 0xCAFE
++
++
++@dataclass
++class CoinCheck:
++    frames: int = 0
++    crc_failures: int = 0
++    coin_frames: int = 0
++    samples: int = 0
++    errors: int = 0
++    starts: int = 0
++    powered: bool = False
++    seconds: float | None = None
++
++    @property
++    def talking(self) -> bool:
++        return self.samples > 0
++
++    @property
++    def verdict(self) -> str:
++        if self.frames == 0:
++            return "no frames"
++        if self.coin_frames == 0:
++            return "no CoinFT trailer"
++        return "coin talking" if self.talking else "coin silent"
++
++    def to_dict(self) -> dict[str, Any]:
++        out = asdict(self)
++        out["talking"] = self.talking
++        out["verdict"] = self.verdict
++        return out
++
++
++def check_coin(chunks: Iterable[bytes]) -> CoinCheck:
++    """Decode a byte stream and summarize the CoinFT trailer of the last frame that carries one."""
++    stats = StreamStats()
++    result = CoinCheck()
++    last = None
++    for frame in decode_frames(chunks, stats):
++        result.frames += 1
++        if frame.coin is not None:
++            result.coin_frames += 1
++            last = frame.coin
++    result.crc_failures = stats.crc_failures
++    if last is not None:
++        result.samples = int(last.total_count if last.total_count is not None else last.count)
++        result.errors = int(last.total_errors if last.total_errors is not None else last.errors)
++        result.starts = int(last.starts if last.starts is not None else 1)
++        result.powered = last.is_powered
++    return result
++
++
++def find_tacft_port() -> str | None:
++    """Return the serial device of the first connected TacFT board (USB VID 0xCAFE), if any."""
++    try:
++        from serial.tools import list_ports
++    except Exception:
++        return None
++    for p in list_ports.comports():
++        if p.vid == TACFT_USB_VID:
++            return p.device
++    return None
++
++
++def serial_chunks(ser: Any, seconds: float) -> Iterator[bytes]:
++    """Yield bytes read from an open serial port for `seconds`."""
++    end = time.monotonic() + seconds
++    while time.monotonic() < end:
++        data = ser.read(65536)
++        if data:
++            yield data
++
++
++def check_serial(port: str, baud: int = 3000000, seconds: float = 15.0) -> CoinCheck:
++    import serial
++
++    with serial.Serial(port=port, baudrate=int(baud), timeout=0.1) as ser:
++        ser.dtr = True
++        result = check_coin(serial_chunks(ser, seconds))
++    result.seconds = seconds
++    return result
+diff --git a/host/tests/test_coin_check.py b/host/tests/test_coin_check.py
+new file mode 100644
+index 0000000..858a760
+--- /dev/null
++++ b/host/tests/test_coin_check.py
+@@ -0,0 +1,85 @@
++"""Tests for the CoinFT link check (tacft-coin-check)."""
++
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import numpy as np
++
++from tacft_host import COIN_POWERED, FLAG_COIN, FLAG_F405, CoinSample, encode_frame
++from tacft_host.cli import main_coin_check
++from tacft_host.coincheck import check_coin
++from tacft_host.simulator import SimConfig, SyntheticStream
++
++
++def _silent_coin_frames(n: int) -> bytes:
++    """Frames from a board whose coin is powered and being restarted but never answers."""
++    out = bytearray()
++    for i in range(n):
++        coin = CoinSample(
++            version=3, count=0, errors=0, time_us=0, age_us=None,
++            total_count=0, total_errors=0, starts=1 + i // 100,
++            status=COIN_POWERED,
++            channels=np.zeros(12, dtype=np.uint16),
++        )
++        out += encode_frame(np.zeros((15, 60), dtype=np.uint16), sequence=i,
++                            flags=FLAG_F405 | FLAG_COIN, version=3, coin=coin)
++    return bytes(out)
++
++
++def _talking_coin_frames(n: int) -> bytes:
++    sim = SyntheticStream(SimConfig(mode="divider", board="f405", coin=True, seed=3), pattern="demo")
++    return b"".join(sim.next_packet() for _ in range(n))
++
++
++def test_check_coin_talking() -> None:
++    result = check_coin([_talking_coin_frames(20)])
++    assert result.frames == 20
++    assert result.crc_failures == 0
++    assert result.coin_frames == 20
++    assert result.samples > 0
++    assert result.talking
++    assert result.verdict == "coin talking"
++
++
++def test_check_coin_silent_reports_restarts() -> None:
++    result = check_coin([_silent_coin_frames(250)])
++    assert result.frames == 250
++    assert result.samples == 0
++    assert result.starts == 3
++    assert result.powered
++    assert not result.talking
++    assert result.verdict == "coin silent"
++
++
++def test_check_coin_without_coin_trailer_and_empty_stream() -> None:
++    sim = SyntheticStream(SimConfig(mode="divider", board="f405", coin=False, seed=3), pattern="demo")
++    result = check_coin([b"".join(sim.next_packet() for _ in range(5))])
++    assert result.frames == 5 and result.coin_frames == 0
++    assert result.verdict == "no CoinFT trailer"
++    assert check_coin([]).verdict == "no frames"
++
++
++def test_check_coin_handles_split_chunks() -> None:
++    data = _talking_coin_frames(10)
++    chunks = [data[i:i + 777] for i in range(0, len(data), 777)]
++    result = check_coin(chunks)
++    assert result.frames == 10 and result.talking
++
++
++def test_cli_replay_exit_codes_and_json(tmp_path: Path, capsys) -> None:
++    talking = tmp_path / "talking.bin"
++    talking.write_bytes(_talking_coin_frames(10))
++    silent = tmp_path / "silent.bin"
++    silent.write_bytes(_silent_coin_frames(10))
++
++    assert main_coin_check(["--replay", str(talking)]) == 0
++    assert "COIN TALKING" in capsys.readouterr().out
++
++    assert main_coin_check(["--replay", str(silent)]) == 1
++    assert "COIN SILENT" in capsys.readouterr().out
++
++    assert main_coin_check(["--replay", str(silent), "--json"]) == 1
++    report = json.loads(capsys.readouterr().out)
++    assert report["talking"] is False and report["frames"] == 10 and report["verdict"] == "coin silent"
+-- 
+2.53.0
+

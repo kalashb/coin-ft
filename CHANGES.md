@@ -112,3 +112,7 @@ Open these in a browser; they need no internet.
 |---|---|
 | `docs/arrow_view_plan.html` | The plan for `coinft_arrows.py`. |
 | `docs/coinA_tweezers_grid.html` | Coin A results, made by `coinft_grid_html.py coinA_tweezers --twist-session coinA_twist`: the 13-point tweezer session (3 presses each), the press-point test of coin A's own fit (0.74 mm median on unseen points vs 16.7 mm for CFT24), and the twist test (10/10 directions right). |
+
+## Contributions to Yi's TacFT repo (`contrib/tacft/`)
+
+Patches and plans for PRs to github.com/c-y-i/TacFT, with how to open them. See `contrib/tacft/README.md`.
