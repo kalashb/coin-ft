@@ -6,7 +6,7 @@ access, no fork needed) and opened as a normal, ready-for-review PR against his 
 
 | # | PR | State |
 |---|---|---|
-| 1 | `tacft-coin-check` command | **Done, not opened.** Patch in this folder. Needs one live run on the board before opening. |
+| 1 | `tacft-coin-check` command | **Opened: https://github.com/c-y-i/TacFT/pull/1** (branch `coin-check` on Yi's repo). Still to do: one live "talking" run on the board. |
 | 2 | Per-coin calibration | Not started. Needs a new hand-load session on **coin 2** through Yi's board. |
 | 3 | Coin A data for Yi to replay | Not started. |
 
